@@ -33,7 +33,12 @@ from pymongo import MongoClient  # noqa: E402
 from pymongo.database import Database  # noqa: E402
 
 from backend import db as db_module  # noqa: E402
-from backend.auth import AtlassianError, TokenGrant, get_atlassian_client  # noqa: E402
+from backend.auth import (  # noqa: E402
+    SESSION_COOKIE,
+    AtlassianError,
+    TokenGrant,
+    get_atlassian_client,
+)
 from backend.db import get_database, init_db  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.security import FernetTokenCipher  # noqa: E402
@@ -147,6 +152,8 @@ def sign_in(client: TestClient, atlassian: FakeAtlassianClient, code: str,
         "/auth/atlassian/callback", params={"code": code, "state": state}
     )
     assert response.status_code == 200, response.text
+    # Behave like an API client: authenticate with the bearer token only.
+    client.cookies.delete(SESSION_COOKIE)
     return response.json()
 
 

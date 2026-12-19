@@ -5,8 +5,9 @@ Only the repositories read or write these collections. Document shapes:
 users      {_id: int, atlassian_account_id, name, email, role, jira_site_id,
             access_token_encrypted, refresh_token_encrypted, token_expires_at,
             created_at, updated_at}
-stories    {_id: <Jira key>, key, title, description, acceptance_criteria: [str],
-            priority, story_points, status, imported_by_id, imported_at}
+stories    {_id: <Jira key>, key, project_key, title, description,
+            acceptance_criteria: [str], priority, story_points, status,
+            visible_to: [user id], imported_by_id, imported_at}
 feedback   {_id: int, story_key, source, track, text, created_at}
 runs       {_id: ObjectId, story_key, run_number, passed, environment_error,
             failures: [{test_name, message, traceback}], log_path, created_at}
@@ -34,7 +35,11 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("atlassian_account_id", ASCENDING)], unique=True),
         IndexModel([("email", ASCENDING)]),
     ],
-    STORIES: [IndexModel([("key", ASCENDING)], unique=True)],
+    STORIES: [
+        IndexModel([("key", ASCENDING)], unique=True),
+        IndexModel([("visible_to", ASCENDING)]),
+        IndexModel([("project_key", ASCENDING)]),
+    ],
     FEEDBACK: [IndexModel([("story_key", ASCENDING), ("_id", ASCENDING)])],
     RUNS: [
         IndexModel([("story_key", ASCENDING), ("run_number", ASCENDING)], unique=True)

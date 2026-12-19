@@ -54,6 +54,14 @@ class _Repository:
 
 
 class StoryRepository(_Repository):
+    """Stories, plus which users may see each one.
+
+    ``visible_to`` holds the ids of the users whose own Jira returned the
+    story, so every user only ever sees stories they can open in Jira.
+    ``get`` / ``list`` are for system code (the Designer); API endpoints use
+    ``get_for_user`` / ``list_for_user``.
+    """
+
     collection_name = STORIES
     _FIELDS = (
         "title",
@@ -72,11 +80,16 @@ class StoryRepository(_Repository):
     def _to_schema(doc: Document) -> Story:
         return Story.model_validate(doc)
 
+    def _find(self, query: Document) -> list[Story]:
+        docs = self._collection.find(query).sort("key", ASCENDING)
+        return [self._to_schema(doc) for doc in docs]
+
     def add(self, story: Story, imported_by: int | None = None) -> Story:
         doc = {
             "_id": story.key,
             "key": story.key,
             **self._fields(story),
+            "visible_to": [] if imported_by is None else [imported_by],
             "imported_by_id": imported_by,
             "imported_at": utcnow(),
         }
@@ -88,7 +101,14 @@ class StoryRepository(_Repository):
         return self._to_schema(doc) if doc else None
 
     def list(self) -> list[Story]:
-        return [self._to_schema(doc) for doc in self._collection.find().sort("key", ASCENDING)]
+        return self._find({})
+
+    def get_for_user(self, key: str, user_id: int) -> Story | None:
+        doc = self._collection.find_one({"_id": key, "visible_to": user_id})
+        return self._to_schema(doc) if doc else None
+
+    def list_for_user(self, user_id: int) -> list[Story]:
+        return self._find({"visible_to": user_id})
 
     def update(self, story: Story) -> Story:
         doc = self._update_one(
@@ -96,8 +116,13 @@ class StoryRepository(_Repository):
         )
         return self._to_schema(doc)
 
-    def upsert_many(self, stories: list[Story], imported_by: int | None) -> list[Story]:
-        """Insert new stories and refresh existing ones (keyed by Jira key)."""
+    def sync_for_user(self, user_id: int, project_key: str, stories: list[Story]) -> None:
+        """Save what ``user_id``'s own Jira returned for ``project_key``.
+
+        New stories are inserted, existing ones refreshed, the user is added
+        to each story's ``visible_to``, and removed from the project's stories
+        their Jira no longer returns (deleted, moved, or access revoked).
+        """
         now = utcnow()
         for story in stories:
             self._collection.update_one(
@@ -105,14 +130,23 @@ class StoryRepository(_Repository):
                 {
                     "$set": {
                         "key": story.key,
+                        "project_key": project_key,
                         **self._fields(story),
-                        "imported_by_id": imported_by,
+                        "imported_by_id": user_id,
                         "imported_at": now,
-                    }
+                    },
+                    "$addToSet": {"visible_to": user_id},
                 },
                 upsert=True,
             )
-        return stories
+        self._collection.update_many(
+            {
+                "project_key": project_key,
+                "_id": {"$nin": [story.key for story in stories]},
+                "visible_to": user_id,
+            },
+            {"$pull": {"visible_to": user_id}},
+        )
 
 
 class FeedbackRepository(_Repository):

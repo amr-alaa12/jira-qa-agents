@@ -90,7 +90,7 @@ def sync_stories(
             status.HTTP_502_BAD_GATEWAY, f"Could not read stories from Jira: {exc}"
         ) from None
 
-    repo.upsert_many(stories, imported_by=user.id)
+    repo.sync_for_user(user.id, body.project_key, stories)
     return SyncResponse(
         project_key=body.project_key,
         imported=len(stories),
@@ -98,14 +98,15 @@ def sync_stories(
     )
 
 
-@router.get("", response_model=list[Story], summary="All imported stories")
-def list_stories(_: CurrentUser, repo: StoryRepoDep) -> list[Story]:
-    return repo.list()
+@router.get("", response_model=list[Story], summary="Stories from my own Jira")
+def list_stories(user: CurrentUser, repo: StoryRepoDep) -> list[Story]:
+    return repo.list_for_user(user.id)
 
 
-@router.get("/{key}", response_model=Story, summary="One story by its Jira key")
-def read_story(key: str, _: CurrentUser, repo: StoryRepoDep) -> Story:
-    story = repo.get(key)
+@router.get("/{key}", response_model=Story, summary="One of my stories by its Jira key")
+def read_story(key: str, user: CurrentUser, repo: StoryRepoDep) -> Story:
+    # Stories the user's Jira did not return are reported as not found.
+    story = repo.get_for_user(key, user.id)
     if story is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Story {key} not found.")
     return story

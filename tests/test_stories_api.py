@@ -73,15 +73,18 @@ def test_sync_refreshes_an_expired_token_first(
     assert fetcher.calls[0][1].startswith("access-lead-")
 
 
-def test_sync_twice_updates_instead_of_duplicating(client, lead_token, fetcher):
+def test_resync_updates_and_hides_stories_no_longer_in_jira(
+    client, lead_token, fetcher, db
+):
     headers = auth_header(lead_token)
     client.post("/stories/sync", json={"project_key": "KAN"}, headers=headers)
     fetcher.stories = [Story(key="KAN-1", title="Renamed", acceptance_criteria=["x"])]
     client.post("/stories/sync", json={"project_key": "KAN"}, headers=headers)
 
     stories = client.get("/stories", headers=headers).json()
-    assert [s["key"] for s in stories] == ["KAN-1", "KAN-2"]
+    assert [s["key"] for s in stories] == ["KAN-1"]  # KAN-2 left the user's Jira
     assert stories[0]["title"] == "Renamed"
+    assert db["stories"].count_documents({}) == 2  # updated, never duplicated
 
 
 def test_list_and_get_stories(client, lead_token, fetcher):
@@ -128,3 +131,48 @@ def test_sync_validates_project_key(client, lead_token, fetcher):
 def test_default_fetcher_is_the_fake_until_the_connector_exists():
     fetch = get_story_fetcher()
     assert len(fetch("KAN", "token", "cloud")) >= 1
+
+
+class PerUserFetcher:
+    """Fake Jira where each person's account can see different stories."""
+
+    def __init__(self, stories_by_user: dict[str, list[Story]]):
+        self.stories_by_user = stories_by_user
+
+    def __call__(self, project_key: str, access_token: str, cloud_id: str) -> list[Story]:
+        owner = access_token.split("-")[1]  # fake tokens look like access-<user>-<n>
+        return self.stories_by_user[owner]
+
+
+def test_each_user_sees_only_stories_from_their_own_jira(
+    client, admin_token, lead_token
+):
+    shared = Story(key="KAN-1", title="Shared story")
+    app.dependency_overrides[get_story_fetcher] = lambda: PerUserFetcher(
+        {
+            "admin": [shared, Story(key="KAN-2", title="Only the admin can see this")],
+            "lead": [shared, Story(key="KAN-3", title="Only the lead can see this")],
+        }
+    )
+    admin, lead = auth_header(admin_token), auth_header(lead_token)
+    client.post("/stories/sync", json={"project_key": "KAN"}, headers=admin)
+    client.post("/stories/sync", json={"project_key": "KAN"}, headers=lead)
+
+    assert [s["key"] for s in client.get("/stories", headers=admin).json()] == [
+        "KAN-1",
+        "KAN-2",
+    ]
+    assert [s["key"] for s in client.get("/stories", headers=lead).json()] == [
+        "KAN-1",
+        "KAN-3",
+    ]
+    assert client.get("/stories/KAN-2", headers=lead).status_code == 404
+    assert client.get("/stories/KAN-3", headers=lead).status_code == 200
+
+
+def test_user_who_never_synced_sees_no_stories(client, admin_token, lead_token, fetcher):
+    client.post(
+        "/stories/sync", json={"project_key": "KAN"}, headers=auth_header(admin_token)
+    )
+    assert client.get("/stories", headers=auth_header(lead_token)).json() == []
+    assert client.get("/stories/KAN-1", headers=auth_header(lead_token)).status_code == 404

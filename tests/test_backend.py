@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from backend.auth import (
+    SESSION_COOKIE,
     STATE_COOKIE,
     JiraAccessError,
     JiraAccessService,
@@ -82,12 +83,34 @@ def test_story_repository_crud(db):
         repo.update(_story("KAN-404"))
 
 
-def test_story_repository_upsert_many_inserts_and_refreshes(db):
+def test_story_repository_sync_is_per_user(db):
     repo = StoryRepository(db)
-    repo.add(_story(title="Old title"))
-    repo.upsert_many([_story(title="New title"), _story("KAN-2")], imported_by=None)
-    assert repo.get("KAN-1").title == "New title"
+    repo.sync_for_user(1, "KAN", [_story(title="Old title"), _story("KAN-2")])
+    repo.sync_for_user(2, "KAN", [_story(title="New title")])
+
+    assert repo.get("KAN-1").title == "New title"  # refreshed, not duplicated
     assert len(repo.list()) == 2
+    assert [s.key for s in repo.list_for_user(1)] == ["KAN-1", "KAN-2"]
+    assert [s.key for s in repo.list_for_user(2)] == ["KAN-1"]
+    assert repo.get_for_user("KAN-2", 2) is None
+    assert repo.get_for_user("KAN-2", 1) is not None
+
+
+def test_story_repository_resync_removes_stories_the_user_lost(db):
+    repo = StoryRepository(db)
+    repo.sync_for_user(1, "KAN", [_story(), _story("KAN-2")])
+    repo.sync_for_user(1, "OTHER", [_story("OTHER-1")])
+    repo.sync_for_user(1, "KAN", [_story()])  # KAN-2 no longer visible in Jira
+
+    assert [s.key for s in repo.list_for_user(1)] == ["KAN-1", "OTHER-1"]
+    assert repo.get("KAN-2") is not None  # kept for others / history
+
+
+def test_story_repository_add_makes_story_visible_to_importer(db):
+    repo = StoryRepository(db)
+    repo.add(_story(), imported_by=7)
+    repo.add(_story("KAN-2"))
+    assert [s.key for s in repo.list_for_user(7)] == ["KAN-1"]
 
 
 def test_feedback_repository_crud(db):
@@ -286,6 +309,62 @@ def test_user_without_access_to_our_site_is_refused(client, atlassian):
         "/auth/atlassian/callback", params={"code": "lead", "state": state}
     )
     assert response.status_code == 403
+
+
+def _browser_sign_in(client, atlassian, code, account_id, email, next_path="/docs"):
+    """Sign in like a person in a browser: login -> Atlassian -> back to the app."""
+    atlassian.add_user(code, account_id, email)
+    login = client.get(
+        "/auth/atlassian/login", params={"next": next_path}, follow_redirects=False
+    )
+    state = login.headers["location"].split("state=")[1]
+    return client.get(
+        "/auth/atlassian/callback",
+        params={"code": code, "state": state},
+        follow_redirects=False,
+    )
+
+
+def test_browser_sign_in_returns_to_the_app_signed_in(client, atlassian):
+    response = _browser_sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/docs"
+    assert SESSION_COOKIE in response.cookies
+
+    me = client.get("/auth/me")  # no header: the session cookie identifies the user
+    assert me.status_code == 200
+    assert me.json()["atlassian_account_id"] == "acc-lead"
+
+
+def test_each_browser_is_signed_in_as_its_own_user(atlassian):
+    from fastapi.testclient import TestClient
+
+    from backend.auth import get_atlassian_client
+    from backend.main import app
+
+    app.dependency_overrides[get_atlassian_client] = lambda: atlassian
+    try:
+        with TestClient(app) as alice, TestClient(app) as bob:
+            _browser_sign_in(alice, atlassian, "alice", "acc-alice", "alice@example.com")
+            _browser_sign_in(bob, atlassian, "bob", "acc-bob", "bob@example.com")
+            assert alice.get("/auth/me").json()["email"] == "alice@example.com"
+            assert bob.get("/auth/me").json()["email"] == "bob@example.com"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_logout_ends_the_browser_session(client, atlassian):
+    _browser_sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    assert client.post("/auth/logout").status_code == 204
+    assert client.get("/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize("next_path", ["https://evil.com", "//evil.com", "/\\evil.com", "docs"])
+def test_login_refuses_open_redirects(client, next_path):
+    response = client.get(
+        "/auth/atlassian/login", params={"next": next_path}, follow_redirects=False
+    )
+    assert response.status_code == 400
 
 
 def test_select_jira_site_without_base_url_takes_first():

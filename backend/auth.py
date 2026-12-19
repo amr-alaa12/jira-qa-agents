@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pymongo.database import Database
 
@@ -35,6 +35,7 @@ ME_URL = "https://api.atlassian.com/me"
 RESOURCES_URL = "https://api.atlassian.com/oauth/token/accessible-resources"
 
 STATE_COOKIE = "atlassian_oauth_state"
+SESSION_COOKIE = "qa_session"
 STATE_TTL = timedelta(minutes=10)
 # Refresh a little before the real expiry so a token never dies mid-request.
 EXPIRY_MARGIN = timedelta(seconds=60)
@@ -306,19 +307,24 @@ def get_jira_access_service(users: UsersDep, client: ClientDep) -> JiraAccessSer
 
 
 def get_current_user(
+    request: Request,
     users: UsersDep,
     codec: JwtDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> User:
+    """The user making this request, from the bearer token (API clients) or
+    the session cookie set at sign-in (browsers). The role is always read
+    from the database, so role changes apply at once."""
     unauthorized = HTTPException(
         status.HTTP_401_UNAUTHORIZED,
         "Not signed in.",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    if credentials is None:
+    token = credentials.credentials if credentials else request.cookies.get(SESSION_COOKIE)
+    if not token:
         raise unauthorized
     try:
-        payload = codec.decode(credentials.credentials, token_type="access")
+        payload = codec.decode(token, token_type="access")
         user = users.get(int(payload["sub"]))
     except (InvalidTokenError, KeyError, ValueError):
         raise unauthorized from None
@@ -361,12 +367,32 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 users_router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.get("/atlassian/login", summary="Start Sign in with Atlassian")
+def _is_safe_next(path: str | None) -> bool:
+    """Only same-site relative paths, so the login cannot be an open redirect."""
+    return bool(path) and path.startswith("/") and not path.startswith(("//", "/\\"))
+
+
+def _cookie_secure(settings: Settings) -> bool:
+    return settings.atlassian_redirect_uri.startswith("https://")
+
+
+@router.get(
+    "/atlassian/login",
+    summary="Start Sign in with Atlassian",
+    description=(
+        "Open this in a browser. Each person signs in with their own Atlassian "
+        "account. Pass `next` (a path such as `/docs`) to come back to the app "
+        "signed in; without it, the callback returns the login token as JSON."
+    ),
+)
 def atlassian_login(
-    client: ClientDep, codec: JwtDep, settings: SettingsDep
+    client: ClientDep, codec: JwtDep, settings: SettingsDep, next: str | None = None
 ) -> RedirectResponse:
+    if next is not None and not _is_safe_next(next):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "`next` must be a relative path.")
     nonce = secrets.token_urlsafe(32)
-    state = codec.encode({"nonce": nonce}, token_type="oauth_state", ttl=STATE_TTL)
+    claims = {"nonce": nonce} | ({"next": next} if next else {})
+    state = codec.encode(claims, token_type="oauth_state", ttl=STATE_TTL)
     response = RedirectResponse(client.authorization_url(state), status.HTTP_302_FOUND)
     response.set_cookie(
         STATE_COOKIE,
@@ -374,14 +400,16 @@ def atlassian_login(
         max_age=int(STATE_TTL.total_seconds()),
         httponly=True,
         samesite="lax",
-        secure=settings.atlassian_redirect_uri.startswith("https://"),
+        secure=_cookie_secure(settings),
     )
     return response
 
 
-def _check_state(state: str | None, cookie_nonce: str | None, codec: JwtCodec) -> None:
+def _check_state(
+    state: str | None, cookie_nonce: str | None, codec: JwtCodec
+) -> dict[str, Any]:
     """Block forged callbacks: the state must be ours, fresh and bound to
-    this browser via the nonce cookie."""
+    this browser via the nonce cookie. Returns the state's claims."""
     if not state or not cookie_nonce:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Missing OAuth state.")
     try:
@@ -390,6 +418,7 @@ def _check_state(state: str | None, cookie_nonce: str | None, codec: JwtCodec) -
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OAuth state.") from None
     if not secrets.compare_digest(str(payload.get("nonce", "")), cookie_nonce):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OAuth state.")
+    return payload
 
 
 @router.get(
@@ -406,8 +435,8 @@ def atlassian_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-) -> JSONResponse:
-    _check_state(state, request.cookies.get(STATE_COOKIE), codec)
+) -> Response:
+    claims = _check_state(state, request.cookies.get(STATE_COOKIE), codec)
     if error or not code:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, f"Atlassian sign-in failed: {error or 'no code'}."
@@ -420,13 +449,40 @@ def atlassian_callback(
     except AtlassianError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
 
+    ttl = timedelta(minutes=settings.jwt_expire_minutes)
     token = codec.encode(
-        {"sub": str(user.id), "role": user.role.value},
-        token_type="access",
-        ttl=timedelta(minutes=settings.jwt_expire_minutes),
+        {"sub": str(user.id), "role": user.role.value}, token_type="access", ttl=ttl
     )
-    response = JSONResponse(TokenResponse(access_token=token, user=user).model_dump(mode="json"))
+
+    next_path = claims.get("next")
+    response: Response
+    if _is_safe_next(next_path):
+        response = RedirectResponse(next_path, status.HTTP_303_SEE_OTHER)
+    else:
+        response = JSONResponse(
+            TokenResponse(access_token=token, user=user).model_dump(mode="json")
+        )
+    # The browser stays signed in as this user; API clients use the bearer token.
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(ttl.total_seconds()),
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_secure(settings),
+    )
     response.delete_cookie(STATE_COOKIE)
+    return response
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Sign out of this browser",
+)
+def logout() -> Response:
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(SESSION_COOKIE)
     return response
 
 
