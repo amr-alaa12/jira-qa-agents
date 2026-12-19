@@ -102,15 +102,40 @@ class HttpAtlassianClient:
             "client_id": self._settings.atlassian_client_id,
             "client_secret": self._settings.atlassian_client_secret,
         }
-        response = self._http.post(TOKEN_URL, json=body)
+        data = self._json(self._send("POST", TOKEN_URL, json=body), "Token request")
+        try:
+            return TokenGrant(
+                access_token=data["access_token"],
+                refresh_token=data.get("refresh_token"),
+                expires_in=int(data.get("expires_in", 3600)),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AtlassianError("Atlassian returned an unexpected token response.") from exc
+
+    def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """One HTTP call; network failures become AtlassianError."""
+        try:
+            return self._http.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise AtlassianError(f"Could not reach Atlassian: {exc}") from exc
+
+    @staticmethod
+    def _json(response: httpx.Response, what: str) -> Any:
+        """Decode a successful response, or raise AtlassianError with Atlassian's
+        own error description (never a token)."""
         if response.status_code != 200:
-            raise AtlassianError(f"Token request failed ({response.status_code}).")
-        data = response.json()
-        return TokenGrant(
-            access_token=data["access_token"],
-            refresh_token=data.get("refresh_token"),
-            expires_in=int(data.get("expires_in", 3600)),
-        )
+            detail = ""
+            try:
+                body = response.json()
+                detail = body.get("error_description") or body.get("error") or ""
+            except ValueError:
+                pass
+            suffix = f": {detail}" if detail else ""
+            raise AtlassianError(f"{what} failed ({response.status_code}){suffix}.")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise AtlassianError(f"{what} returned invalid JSON.") from exc
 
     def exchange_code(self, code: str) -> TokenGrant:
         return self._token_request(
@@ -127,16 +152,15 @@ class HttpAtlassianClient:
         )
 
     def _get(self, url: str, access_token: str) -> Any:
-        response = self._http.get(
+        response = self._send(
+            "GET",
             url,
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
             },
         )
-        if response.status_code != 200:
-            raise AtlassianError(f"GET {url} failed ({response.status_code}).")
-        return response.json()
+        return self._json(response, f"GET {url}")
 
     def get_me(self, access_token: str) -> dict[str, Any]:
         return self._get(ME_URL, access_token)
@@ -202,7 +226,9 @@ class AuthService:
             self._settings.jira_base_url,
         )
 
-        account_id = profile["account_id"]
+        account_id = profile.get("account_id")
+        if not account_id:
+            raise AtlassianError("Atlassian did not return the account ID (scope read:me).")
         name = profile.get("name") or profile.get("nickname") or account_id
         email = profile.get("email")
 

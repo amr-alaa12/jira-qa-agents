@@ -507,3 +507,96 @@ def test_invalid_config_is_rejected(client, admin_token, field, value):
         "/config", json=VALID_CONFIG | {field: value}, headers=auth_header(admin_token)
     )
     assert response.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Clear errors instead of "Internal Server Error"
+# --------------------------------------------------------------------------- #
+def _http_client(handler):
+    import httpx
+
+    from backend.auth import HttpAtlassianClient
+    from backend.settings import get_settings
+
+    return HttpAtlassianClient(
+        get_settings(), http=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+
+
+@pytest.mark.parametrize("key", ["not-a-key", "abc=", " "])
+def test_malformed_encryption_key_is_a_configuration_error(key):
+    from backend.security import FernetTokenCipher
+    from backend.settings import ConfigurationError
+
+    with pytest.raises(ConfigurationError):
+        FernetTokenCipher(key)
+
+
+def test_malformed_encryption_key_returns_503_at_callback(client, atlassian):
+    from backend.auth import get_token_cipher
+    from backend.main import app
+    from backend.security import FernetTokenCipher
+
+    app.dependency_overrides[get_token_cipher] = lambda: FernetTokenCipher("broken")
+    atlassian.add_user("lead", "acc-lead", "lead@example.com")
+    login = client.get("/auth/atlassian/login", follow_redirects=False)
+    state = login.headers["location"].split("state=")[1]
+    response = client.get(
+        "/auth/atlassian/callback", params={"code": "lead", "state": state}
+    )
+    assert response.status_code == 503
+    assert "TOKEN_ENCRYPTION_KEY" in response.json()["detail"]
+
+
+def test_atlassian_unreachable_is_an_atlassian_error():
+    import httpx
+
+    from backend.auth import AtlassianError
+
+    def offline(request):
+        raise httpx.ConnectError("no network", request=request)
+
+    with pytest.raises(AtlassianError, match="Could not reach Atlassian"):
+        _http_client(offline).exchange_code("code")
+
+
+def test_token_error_includes_atlassians_reason():
+    import httpx
+
+    from backend.auth import AtlassianError
+
+    def refuse(request):
+        return httpx.Response(
+            403, json={"error": "invalid_grant", "error_description": "Invalid code"}
+        )
+
+    with pytest.raises(AtlassianError, match="Invalid code"):
+        _http_client(refuse).exchange_code("code")
+
+
+def test_successful_token_and_profile_calls():
+    import httpx
+
+    def atlassian_api(request):
+        if request.url.path == "/oauth/token":
+            return httpx.Response(
+                200, json={"access_token": "a", "refresh_token": "r", "expires_in": 60}
+            )
+        assert request.headers["Authorization"] == "Bearer a"
+        return httpx.Response(200, json={"account_id": "acc-1"})
+
+    client = _http_client(atlassian_api)
+    grant = client.exchange_code("code")
+    assert (grant.access_token, grant.refresh_token, grant.expires_in) == ("a", "r", 60)
+    assert client.get_me("a") == {"account_id": "acc-1"}
+
+
+def test_profile_without_account_id_is_reported(client, atlassian):
+    atlassian.profiles["lead"] = {"email": "lead@example.com"}
+    login = client.get("/auth/atlassian/login", follow_redirects=False)
+    state = login.headers["location"].split("state=")[1]
+    response = client.get(
+        "/auth/atlassian/callback", params={"code": "lead", "state": state}
+    )
+    assert response.status_code == 502
+    assert "read:me" in response.json()["detail"]

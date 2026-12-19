@@ -27,7 +27,13 @@ class FernetTokenCipher:
                 'python -c "from cryptography.fernet import Fernet; '
                 'print(Fernet.generate_key().decode())"'
             )
-        self._fernet = Fernet(key.encode())
+        try:
+            self._fernet = Fernet(key.strip().encode())
+        except ValueError as exc:
+            raise ConfigurationError(
+                "TOKEN_ENCRYPTION_KEY is not a valid key (it must be the 44-character "
+                "value printed by Fernet.generate_key(), ending in '=')."
+            ) from exc
 
     def encrypt(self, plain: str) -> str:
         return self._fernet.encrypt(plain.encode()).decode()
