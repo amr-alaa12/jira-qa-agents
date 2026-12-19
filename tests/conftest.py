@@ -1,8 +1,9 @@
 """Shared fixtures for the backend tests (Task 1).
 
-The environment is set before ``backend`` is imported, so the app uses an
-in-memory database and test secrets. Atlassian is replaced by a fake client:
-no test ever calls Atlassian or Jira.
+The environment is set before ``backend`` is imported, so the app uses test
+secrets. Every test gets an empty database: in-memory mongomock by default,
+or a real server when TEST_MONGODB_URI is set. Atlassian is replaced by a
+fake client: no test ever calls Atlassian or Jira.
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ from cryptography.fernet import Fernet
 
 os.environ.update(
     {
-        "DATABASE_URL": "sqlite://",
+        "MONGODB_URI": "mongodb://localhost:27017",
+        "MONGODB_DB": "jira_qa_agents_test",
         "ATLASSIAN_CLIENT_ID": "test-client-id",
         "ATLASSIAN_CLIENT_SECRET": "test-client-secret",
         "JIRA_BASE_URL": "https://our-team.atlassian.net",
@@ -24,12 +26,15 @@ os.environ.update(
     }
 )
 
+import mongomock  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from pymongo import MongoClient  # noqa: E402
+from pymongo.database import Database  # noqa: E402
 
+from backend import db as db_module  # noqa: E402
 from backend.auth import AtlassianError, TokenGrant, get_atlassian_client  # noqa: E402
-from backend.db import Base, SessionLocal, engine, init_db  # noqa: E402
+from backend.db import get_database, init_db  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.security import FernetTokenCipher  # noqa: E402
 from backend.settings import get_settings  # noqa: E402
@@ -88,21 +93,29 @@ class FakeAtlassianClient:
         return self.resources
 
 
+# Set TEST_MONGODB_URI (e.g. mongodb://localhost:27017) to run the same tests
+# against a real MongoDB server; by default they use in-memory mongomock.
+REAL_MONGODB_URI = os.environ.get("TEST_MONGODB_URI")
+
+
 @pytest.fixture(autouse=True)
-def fresh_database():
-    Base.metadata.drop_all(bind=engine)
+def fresh_database(monkeypatch):
+    """Give every test an empty database."""
+    if REAL_MONGODB_URI:
+        client = MongoClient(REAL_MONGODB_URI, tz_aware=True)
+    else:
+        client = mongomock.MongoClient(tz_aware=True)
+    monkeypatch.setattr(db_module, "get_client", lambda: client)
+    client.drop_database(get_settings().mongodb_db)
     init_db()
     yield
-    Base.metadata.drop_all(bind=engine)
+    client.drop_database(get_settings().mongodb_db)
+    client.close()
 
 
 @pytest.fixture
-def session() -> Session:
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+def db() -> Database:
+    return get_database()
 
 
 @pytest.fixture
@@ -155,10 +168,9 @@ def lead_token(client: TestClient, atlassian: FakeAtlassianClient) -> str:
     ]
 
 
-def expire_tokens(session: Session, user_id: int) -> None:
+def expire_tokens(db: Database, user_id: int) -> None:
     """Move a user's stored token expiry into the past."""
-    from backend.models import UserModel
-
-    row = session.get(UserModel, user_id)
-    row.token_expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
-    session.commit()
+    db["users"].update_one(
+        {"_id": user_id},
+        {"$set": {"token_expires_at": datetime.now(timezone.utc) - timedelta(minutes=5)}},
+    )

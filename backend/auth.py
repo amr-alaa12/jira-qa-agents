@@ -21,9 +21,9 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
-from backend.db import get_session
+from backend.db import get_database
 from backend.domain import AtlassianTokens, Role, RoleUpdate, TokenResponse, User
 from backend.repositories import NotFoundError, UserRepository
 from backend.security import FernetTokenCipher, InvalidTokenError, JwtCodec, TokenCipher
@@ -273,7 +273,7 @@ class JiraAccessService:
 # --------------------------------------------------------------------------- #
 # FastAPI dependencies
 # --------------------------------------------------------------------------- #
-SessionDep = Annotated[Session, Depends(get_session)]
+DatabaseDep = Annotated[Database, Depends(get_database)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 _bearer = HTTPBearer(auto_error=False)
 
@@ -291,9 +291,9 @@ def get_atlassian_client(settings: SettingsDep) -> AtlassianClient:
 
 
 def get_user_repository(
-    session: SessionDep, cipher: Annotated[TokenCipher, Depends(get_token_cipher)]
+    db: DatabaseDep, cipher: Annotated[TokenCipher, Depends(get_token_cipher)]
 ) -> UserRepository:
-    return UserRepository(session, cipher)
+    return UserRepository(db, cipher)
 
 
 UsersDep = Annotated[UserRepository, Depends(get_user_repository)]
@@ -344,10 +344,13 @@ def require_role(*roles: Role) -> Callable[[User], User]:
 AdminUser = Annotated[User, Depends(require_role(Role.ADMIN))]
 
 
-def get_jira_access(user: User, session: Session) -> tuple[str, str]:
+def get_jira_access(user: User, db: Database | None = None) -> tuple[str, str]:
     """Convenience entry point for code outside a request (e.g. scripts)."""
     settings = get_settings()
-    users = UserRepository(session, FernetTokenCipher(settings.token_encryption_key))
+    users = UserRepository(
+        get_database() if db is None else db,
+        FernetTokenCipher(settings.token_encryption_key),
+    )
     return JiraAccessService(users, HttpAtlassianClient(settings)).get_jira_access(user)
 
 

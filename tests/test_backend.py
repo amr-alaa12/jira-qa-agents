@@ -14,7 +14,6 @@ from backend.auth import (
     select_jira_site,
 )
 from backend.domain import Artifact, AtlassianTokens, Feedback, Role, User
-from backend.models import UserModel
 from backend.repositories import (
     DEFAULT_CONFIG,
     ArtifactRepository,
@@ -66,8 +65,8 @@ def _story(key="KAN-1", **overrides) -> Story:
     return Story(**(data | overrides))
 
 
-def test_story_repository_crud(session):
-    repo = StoryRepository(session)
+def test_story_repository_crud(db):
+    repo = StoryRepository(db)
     assert repo.add(_story()) == _story()
     assert repo.get("KAN-1") == _story()
     assert repo.get("KAN-404") is None
@@ -83,16 +82,16 @@ def test_story_repository_crud(session):
         repo.update(_story("KAN-404"))
 
 
-def test_story_repository_upsert_many_inserts_and_refreshes(session):
-    repo = StoryRepository(session)
+def test_story_repository_upsert_many_inserts_and_refreshes(db):
+    repo = StoryRepository(db)
     repo.add(_story(title="Old title"))
     repo.upsert_many([_story(title="New title"), _story("KAN-2")], imported_by=None)
     assert repo.get("KAN-1").title == "New title"
     assert len(repo.list()) == 2
 
 
-def test_feedback_repository_crud(session):
-    repo = FeedbackRepository(session)
+def test_feedback_repository_crud(db):
+    repo = FeedbackRepository(db)
     first = repo.add(Feedback(story_key="KAN-1", source="reviewer", track="code", text="a"))
     repo.add(Feedback(story_key="KAN-1", source="sandbox", track="tests", text="b"))
     repo.add(Feedback(story_key="KAN-2", source="human", text="c"))
@@ -109,8 +108,8 @@ def test_feedback_repository_crud(session):
         repo.update(Feedback(id=999, story_key="KAN-1", source="x", text="y"))
 
 
-def test_run_repository_crud(session):
-    repo = RunRepository(session)
+def test_run_repository_crud(db):
+    repo = RunRepository(db)
     failure = Failure(test_name="test_login", message="assert 1 == 2", traceback="...")
     run = RunResult(
         story_key="KAN-1",
@@ -133,8 +132,8 @@ def test_run_repository_crud(session):
         repo.update(RunResult(story_key="KAN-9", run_number=1, passed=True))
 
 
-def test_artifact_repository_crud(session):
-    repo = ArtifactRepository(session)
+def test_artifact_repository_crud(db):
+    repo = ArtifactRepository(db)
     tests = repo.add(Artifact(story_key="KAN-1", kind="tests", file_path="a/tests.py"))
     repo.add(Artifact(story_key="KAN-1", kind="code", file_path="a/code.py"))
 
@@ -154,16 +153,16 @@ def test_artifact_kind_is_validated():
         Artifact(story_key="KAN-1", kind="video", file_path="x")
 
 
-def test_config_repository_defaults_and_update(session):
-    repo = ConfigRepository(session)
+def test_config_repository_defaults_and_update(db):
+    repo = ConfigRepository(db)
     assert repo.get() == DEFAULT_CONFIG
     new = Config(threshold=0.9, pass_runs=5, max_reruns=1, max_heals_default=2)
     assert repo.update(new) == new
-    assert ConfigRepository(session).get() == new
+    assert ConfigRepository(db).get() == new
 
 
-def test_user_repository_crud_and_roles(session, cipher):
-    repo = UserRepository(session, cipher)
+def test_user_repository_crud_and_roles(db, cipher):
+    repo = UserRepository(db, cipher)
     user = repo.add(User(id=0, atlassian_account_id="acc-1", name="Zayd", email="z@x.com"))
     assert user.id > 0 and user.role is Role.TEAM_LEAD
     assert repo.get(user.id) == user
@@ -178,8 +177,8 @@ def test_user_repository_crud_and_roles(session, cipher):
         repo.set_role(999, Role.ADMIN)
 
 
-def test_user_tokens_are_encrypted_at_rest(session, cipher):
-    repo = UserRepository(session, cipher)
+def test_user_tokens_are_encrypted_at_rest(db, cipher):
+    repo = UserRepository(db, cipher)
     user = repo.add(User(id=0, atlassian_account_id="acc-1", name="Zayd"))
     expires = datetime.now(timezone.utc) + timedelta(hours=1)
     repo.save_tokens(
@@ -188,9 +187,9 @@ def test_user_tokens_are_encrypted_at_rest(session, cipher):
                         expires_at=expires),
     )
 
-    row = session.get(UserModel, user.id)
-    assert "plain-access" not in row.access_token_encrypted
-    assert "plain-refresh" not in row.refresh_token_encrypted
+    doc = db["users"].find_one({"_id": user.id})
+    assert "plain-access" not in doc["access_token_encrypted"]
+    assert "plain-refresh" not in doc["refresh_token_encrypted"]
 
     tokens = repo.get_tokens(user.id)
     assert tokens.access_token == "plain-access"
@@ -198,8 +197,8 @@ def test_user_tokens_are_encrypted_at_rest(session, cipher):
     assert tokens.expires_at.tzinfo is not None
 
 
-def test_user_without_tokens_returns_none(session, cipher):
-    repo = UserRepository(session, cipher)
+def test_user_without_tokens_returns_none(db, cipher):
+    repo = UserRepository(db, cipher)
     user = repo.add(User(id=0, atlassian_account_id="acc-1", name="Zayd"))
     assert repo.get_tokens(user.id) is None
 
@@ -304,27 +303,27 @@ def test_protected_endpoint_requires_valid_token(client, header):
 # --------------------------------------------------------------------------- #
 # Jira access and token refresh
 # --------------------------------------------------------------------------- #
-def _service(session, cipher, atlassian) -> tuple[JiraAccessService, UserRepository]:
-    users = UserRepository(session, cipher)
+def _service(db, cipher, atlassian) -> tuple[JiraAccessService, UserRepository]:
+    users = UserRepository(db, cipher)
     return JiraAccessService(users, atlassian), users
 
 
-def test_get_jira_access_returns_valid_token(client, atlassian, session, cipher):
+def test_get_jira_access_returns_valid_token(client, atlassian, db, cipher):
     body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
-    service, users = _service(session, cipher, atlassian)
+    service, users = _service(db, cipher, atlassian)
     token, cloud_id = service.get_jira_access(users.get(body["user"]["id"]))
     assert token.startswith("access-lead-")
     assert cloud_id == SITE_ID
     assert atlassian.refresh_calls == []
 
 
-def test_get_jira_access_refreshes_expired_token(client, atlassian, session, cipher):
+def test_get_jira_access_refreshes_expired_token(client, atlassian, db, cipher):
     body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
     user_id = body["user"]["id"]
-    old_refresh = UserRepository(session, cipher).get_tokens(user_id).refresh_token
-    expire_tokens(session, user_id)
+    old_refresh = UserRepository(db, cipher).get_tokens(user_id).refresh_token
+    expire_tokens(db, user_id)
 
-    service, users = _service(session, cipher, atlassian)
+    service, users = _service(db, cipher, atlassian)
     token, _ = service.get_jira_access(users.get(user_id))
 
     assert atlassian.refresh_calls == [old_refresh]
@@ -334,17 +333,17 @@ def test_get_jira_access_refreshes_expired_token(client, atlassian, session, cip
     assert stored.expires_at > datetime.now(timezone.utc)
 
 
-def test_get_jira_access_when_refresh_is_revoked(client, atlassian, session, cipher):
+def test_get_jira_access_when_refresh_is_revoked(client, atlassian, db, cipher):
     body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
-    expire_tokens(session, body["user"]["id"])
+    expire_tokens(db, body["user"]["id"])
     atlassian.refresh_fails = True
-    service, users = _service(session, cipher, atlassian)
+    service, users = _service(db, cipher, atlassian)
     with pytest.raises(JiraAccessError):
         service.get_jira_access(users.get(body["user"]["id"]))
 
 
-def test_get_jira_access_without_sign_in(session, cipher, atlassian):
-    service, users = _service(session, cipher, atlassian)
+def test_get_jira_access_without_sign_in(db, cipher, atlassian):
+    service, users = _service(db, cipher, atlassian)
     user = users.add(User(id=0, atlassian_account_id="acc-x", name="X"))
     with pytest.raises(JiraAccessError):
         service.get_jira_access(user)

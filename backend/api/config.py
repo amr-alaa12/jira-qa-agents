@@ -6,10 +6,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from backend.auth import AdminUser, CurrentUser
-from backend.db import get_session
+from backend.db import get_database
 from backend.repositories import ConfigRepository
 from backend.schemas import Config
 
@@ -26,9 +26,9 @@ class ConfigUpdate(BaseModel):
 
 
 def get_config_repository(
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Database, Depends(get_database)],
 ) -> ConfigRepository:
-    return ConfigRepository(session)
+    return ConfigRepository(db)
 
 
 ConfigRepoDep = Annotated[ConfigRepository, Depends(get_config_repository)]

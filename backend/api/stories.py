@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from backend.auth import (
     CurrentUser,
@@ -14,7 +14,7 @@ from backend.auth import (
     JiraAccessService,
     get_jira_access_service,
 )
-from backend.db import get_session
+from backend.db import get_database
 from backend.domain import SyncRequest, SyncResponse
 from backend.repositories import StoryRepository
 from backend.schemas import Story
@@ -62,9 +62,9 @@ def get_story_fetcher() -> StoryFetcher:
 
 
 def get_story_repository(
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Database, Depends(get_database)],
 ) -> StoryRepository:
-    return StoryRepository(session)
+    return StoryRepository(db)
 
 
 StoryRepoDep = Annotated[StoryRepository, Depends(get_story_repository)]

@@ -7,16 +7,23 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+from pymongo.errors import PyMongoError
 
 from backend import auth
 from backend.api import config, stories
 from backend.db import init_db
-from backend.settings import ConfigurationError
+from backend.settings import ConfigurationError, get_settings
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    init_db()
+    try:
+        init_db()
+    except PyMongoError as exc:
+        raise ConfigurationError(
+            f"Cannot reach MongoDB at {get_settings().mongodb_uri}. "
+            "Start MongoDB (or fix MONGODB_URI in .env)."
+        ) from exc
     yield
 
 

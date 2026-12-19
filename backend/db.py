@@ -1,54 +1,49 @@
-"""Database engine, session factory and the FastAPI session dependency."""
+"""MongoDB connection, index set-up and the FastAPI database dependency.
+
+Browse the data with MongoDB Compass by connecting to ``MONGODB_URI``
+(default ``mongodb://localhost:27017``) and opening the ``MONGODB_DB``
+database (default ``jira_qa_agents``).
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from pathlib import Path
+from functools import lru_cache
 
-from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from pymongo import MongoClient, ReturnDocument
+from pymongo.database import Database
 
+from backend.models import COUNTERS, INDEXES
 from backend.settings import get_settings
 
 
-class Base(DeclarativeBase):
-    """Base class of every ORM table."""
+@lru_cache
+def get_client() -> MongoClient:
+    """One shared client per process (it holds its own connection pool).
+
+    ``tz_aware`` makes every datetime come back as UTC-aware.
+    """
+    settings = get_settings()
+    return MongoClient(settings.mongodb_uri, tz_aware=True, serverSelectionTimeoutMS=5000)
 
 
-def create_db_engine(database_url: str) -> Engine:
-    """Create an engine; in-memory SQLite shares one connection (tests)."""
-    if not database_url.startswith("sqlite"):
-        return create_engine(database_url)
-
-    if database_url in ("sqlite://", "sqlite:///:memory:"):
-        return create_engine(
-            database_url,
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
-
-    db_path = Path(database_url.removeprefix("sqlite:///"))
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    return create_engine(database_url, connect_args={"check_same_thread": False})
+def get_database() -> Database:
+    """FastAPI dependency: the application database."""
+    return get_client()[get_settings().mongodb_db]
 
 
-engine = create_db_engine(get_settings().database_url)
-SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+def init_db(db: Database | None = None) -> None:
+    """Create the collections' indexes (idempotent)."""
+    db = get_database() if db is None else db
+    for collection, indexes in INDEXES.items():
+        db[collection].create_indexes(indexes)
 
 
-def init_db(bind: Engine = engine) -> None:
-    """Create all tables (idempotent)."""
-    from backend import models  # noqa: F401  (registers the tables)
-
-    Base.metadata.create_all(bind=bind)
-
-
-def get_session() -> Iterator[Session]:
-    """FastAPI dependency: one session per request, always closed."""
-    session = SessionLocal()
-    try:
-        yield session
-    finally:
-        session.close()
+def next_id(db: Database, collection: str) -> int:
+    """Atomic auto-increment integer id for ``collection``."""
+    counter = db[COUNTERS].find_one_and_update(
+        {"_id": collection},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return int(counter["seq"])

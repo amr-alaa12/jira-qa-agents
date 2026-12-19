@@ -6,7 +6,6 @@ import pytest
 
 from backend.api.stories import fake_fetch_stories, get_story_fetcher
 from backend.main import app
-from backend.models import StoryModel
 from backend.schemas import Story
 from tests.conftest import SITE_ID, auth_header, expire_tokens
 
@@ -41,7 +40,7 @@ def test_story_endpoints_need_login(client):
     assert client.get("/stories/KAN-1").status_code == 401
 
 
-def test_sync_imports_with_the_users_own_jira_access(client, lead_token, fetcher, session):
+def test_sync_imports_with_the_users_own_jira_access(client, lead_token, fetcher, db):
     response = client.post(
         "/stories/sync", json={"project_key": "KAN"}, headers=auth_header(lead_token)
     )
@@ -57,15 +56,15 @@ def test_sync_imports_with_the_users_own_jira_access(client, lead_token, fetcher
     assert access_token.startswith("access-lead-")
 
     me = client.get("/auth/me", headers=auth_header(lead_token)).json()
-    rows = session.query(StoryModel).all()
-    assert {row.imported_by_id for row in rows} == {me["id"]}
+    docs = list(db["stories"].find())
+    assert {doc["imported_by_id"] for doc in docs} == {me["id"]}
 
 
 def test_sync_refreshes_an_expired_token_first(
-    client, lead_token, fetcher, atlassian, session
+    client, lead_token, fetcher, atlassian, db
 ):
     me = client.get("/auth/me", headers=auth_header(lead_token)).json()
-    expire_tokens(session, me["id"])
+    expire_tokens(db, me["id"])
     response = client.post(
         "/stories/sync", json={"project_key": "KAN"}, headers=auth_header(lead_token)
     )
@@ -107,10 +106,10 @@ def test_sync_reports_connector_failure(client, lead_token, fetcher):
 
 
 def test_sync_requires_sign_in_again_when_refresh_fails(
-    client, lead_token, fetcher, atlassian, session
+    client, lead_token, fetcher, atlassian, db
 ):
     me = client.get("/auth/me", headers=auth_header(lead_token)).json()
-    expire_tokens(session, me["id"])
+    expire_tokens(db, me["id"])
     atlassian.refresh_fails = True
     response = client.post(
         "/stories/sync", json={"project_key": "KAN"}, headers=auth_header(lead_token)

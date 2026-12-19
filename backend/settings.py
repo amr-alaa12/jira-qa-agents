@@ -29,7 +29,9 @@ class ConfigurationError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    database_url: str = f"sqlite:///{(ROOT_DIR / 'storage' / 'app.db').as_posix()}"
+    # MongoDB (open the same URI in MongoDB Compass to browse the data).
+    mongodb_uri: str = "mongodb://localhost:27017"
+    mongodb_db: str = "jira_qa_agents"
 
     atlassian_client_id: str = ""
     atlassian_client_secret: str = ""
@@ -51,7 +53,8 @@ class Settings:
         env = os.environ
         defaults = cls()
         return cls(
-            database_url=env.get("DATABASE_URL", defaults.database_url),
+            mongodb_uri=env.get("MONGODB_URI", defaults.mongodb_uri),
+            mongodb_db=env.get("MONGODB_DB", defaults.mongodb_db),
             atlassian_client_id=env.get("ATLASSIAN_CLIENT_ID", ""),
             atlassian_client_secret=env.get("ATLASSIAN_CLIENT_SECRET", ""),
             atlassian_redirect_uri=env.get(
