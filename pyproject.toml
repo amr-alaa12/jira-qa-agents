@@ -1,0 +1,25 @@
+# Deployment manifest for the backend API on Vercel (owner: Task 1).
+#
+# Vercel installs dependencies from this file, not from requirements.txt,
+# so only the backend's packages are bundled (~50 MB instead of ~600 MB;
+# Vercel's limit is 500 MB). Local development and CI keep using
+# requirements.txt. When you add a package the backend imports, add it to
+# both files.
+
+[project]
+name = "jira-qa-agents-backend"
+version = "0.1.0"
+description = "Backend API of the Jira UI Automation System Using Self-Healing"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "pymongo>=4.6",
+    "pyjwt>=2.8",
+    "httpx>=0.27",
+    "cryptography>=42",
+    "python-dotenv>=1.0",
+]
+
+[tool.vercel]
+# The FastAPI instance Vercel serves: `app` in backend/main.py.
+entrypoint = "backend.main:app"

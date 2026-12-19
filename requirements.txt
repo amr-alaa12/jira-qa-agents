@@ -1,3 +1,6 @@
+# Local development and CI. The Vercel deployment installs the backend-only
+# list in pyproject.toml instead: add backend packages to both files.
+
 # Backend (Task 1)
 fastapi>=0.115
 uvicorn[standard]>=0.30
