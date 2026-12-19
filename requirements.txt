@@ -1,10 +1,21 @@
+# Backend (Task 1)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pyjwt>=2.8
+httpx>=0.27
+cryptography>=42
 
+# Jira connector, data and demo
 requests
 python-dotenv
 pandas
+openpyxl
+streamlit
+
+# Classifier / generator (merged from generator/requirements.txt)
 scikit-learn
 joblib
-pytest
-streamlit
-openpyxl
 
+# Tests
+pytest>=7

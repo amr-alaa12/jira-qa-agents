@@ -1,0 +1,445 @@
+"""Sign in with Atlassian (OAuth 2.0 3LO), login tokens, roles and Jira access.
+
+Layers, from outside in:
+  * ``router`` / ``users_router``  - HTTP endpoints only.
+  * ``AuthService``                - login use case (create/update the user).
+  * ``JiraAccessService``          - valid Atlassian token + Jira site per user.
+  * ``AtlassianClient``            - the only code that talks to Atlassian;
+                                     a Protocol, so tests inject a fake.
+"""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any, Protocol
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from backend.db import get_session
+from backend.domain import AtlassianTokens, Role, RoleUpdate, TokenResponse, User
+from backend.repositories import NotFoundError, UserRepository
+from backend.security import FernetTokenCipher, InvalidTokenError, JwtCodec, TokenCipher
+from backend.settings import ConfigurationError, Settings, get_settings
+
+AUTHORIZE_URL = "https://auth.atlassian.com/authorize"
+TOKEN_URL = "https://auth.atlassian.com/oauth/token"
+ME_URL = "https://api.atlassian.com/me"
+RESOURCES_URL = "https://api.atlassian.com/oauth/token/accessible-resources"
+
+STATE_COOKIE = "atlassian_oauth_state"
+STATE_TTL = timedelta(minutes=10)
+# Refresh a little before the real expiry so a token never dies mid-request.
+EXPIRY_MARGIN = timedelta(seconds=60)
+
+
+# --------------------------------------------------------------------------- #
+# Atlassian client
+# --------------------------------------------------------------------------- #
+class AtlassianError(Exception):
+    """Atlassian refused a request (bad code, revoked refresh token, ...)."""
+
+
+@dataclass(frozen=True)
+class TokenGrant:
+    access_token: str
+    refresh_token: str | None
+    expires_in: int
+
+    def to_tokens(self, now: datetime) -> AtlassianTokens:
+        return AtlassianTokens(
+            access_token=self.access_token,
+            refresh_token=self.refresh_token,
+            expires_at=now + timedelta(seconds=self.expires_in),
+        )
+
+
+class AtlassianClient(Protocol):
+    def authorization_url(self, state: str) -> str: ...
+
+    def exchange_code(self, code: str) -> TokenGrant: ...
+
+    def refresh(self, refresh_token: str) -> TokenGrant: ...
+
+    def get_me(self, access_token: str) -> dict[str, Any]: ...
+
+    def get_accessible_resources(self, access_token: str) -> list[dict[str, Any]]: ...
+
+
+class HttpAtlassianClient:
+    """Real Atlassian OAuth 2.0 client over HTTPS."""
+
+    def __init__(self, settings: Settings, http: httpx.Client | None = None) -> None:
+        if not (settings.atlassian_client_id and settings.atlassian_client_secret):
+            raise ConfigurationError(
+                "ATLASSIAN_CLIENT_ID and ATLASSIAN_CLIENT_SECRET must be set."
+            )
+        self._settings = settings
+        self._http = http or httpx.Client(timeout=30)
+
+    def authorization_url(self, state: str) -> str:
+        query = {
+            "audience": "api.atlassian.com",
+            "client_id": self._settings.atlassian_client_id,
+            "scope": " ".join(self._settings.atlassian_scopes),
+            "redirect_uri": self._settings.atlassian_redirect_uri,
+            "state": state,
+            "response_type": "code",
+            "prompt": "consent",
+        }
+        return f"{AUTHORIZE_URL}?{urlencode(query)}"
+
+    def _token_request(self, body: dict[str, str]) -> TokenGrant:
+        body |= {
+            "client_id": self._settings.atlassian_client_id,
+            "client_secret": self._settings.atlassian_client_secret,
+        }
+        response = self._http.post(TOKEN_URL, json=body)
+        if response.status_code != 200:
+            raise AtlassianError(f"Token request failed ({response.status_code}).")
+        data = response.json()
+        return TokenGrant(
+            access_token=data["access_token"],
+            refresh_token=data.get("refresh_token"),
+            expires_in=int(data.get("expires_in", 3600)),
+        )
+
+    def exchange_code(self, code: str) -> TokenGrant:
+        return self._token_request(
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self._settings.atlassian_redirect_uri,
+            }
+        )
+
+    def refresh(self, refresh_token: str) -> TokenGrant:
+        return self._token_request(
+            {"grant_type": "refresh_token", "refresh_token": refresh_token}
+        )
+
+    def _get(self, url: str, access_token: str) -> Any:
+        response = self._http.get(
+            url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+        )
+        if response.status_code != 200:
+            raise AtlassianError(f"GET {url} failed ({response.status_code}).")
+        return response.json()
+
+    def get_me(self, access_token: str) -> dict[str, Any]:
+        return self._get(ME_URL, access_token)
+
+    def get_accessible_resources(self, access_token: str) -> list[dict[str, Any]]:
+        return self._get(RESOURCES_URL, access_token)
+
+
+# --------------------------------------------------------------------------- #
+# Services
+# --------------------------------------------------------------------------- #
+class NoJiraSiteError(Exception):
+    """The Atlassian account cannot open our Jira site."""
+
+
+class JiraAccessError(Exception):
+    """The user has no usable Atlassian token and must sign in again."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def select_jira_site(resources: list[dict[str, Any]], jira_base_url: str) -> str:
+    """Return the cloud ID of our Jira site (or the first site if none is set)."""
+    if jira_base_url:
+        wanted = jira_base_url.rstrip("/").lower()
+        for site in resources:
+            if str(site.get("url", "")).rstrip("/").lower() == wanted:
+                return site["id"]
+        raise NoJiraSiteError(f"This account has no access to {jira_base_url}.")
+    if not resources:
+        raise NoJiraSiteError("This account has no Jira site.")
+    return resources[0]["id"]
+
+
+class AuthService:
+    """Completes a sign-in: tokens -> profile -> site -> stored user."""
+
+    def __init__(
+        self,
+        users: UserRepository,
+        client: AtlassianClient,
+        settings: Settings,
+        clock: Callable[[], datetime] = _now,
+    ) -> None:
+        self._users = users
+        self._client = client
+        self._settings = settings
+        self._clock = clock
+
+    def _role_for(self, email: str | None, current: Role | None) -> Role:
+        admin_email = self._settings.admin_email
+        if admin_email and email and email.strip().lower() == admin_email:
+            return Role.ADMIN
+        return current or Role.TEAM_LEAD
+
+    def sign_in(self, code: str) -> User:
+        grant = self._client.exchange_code(code)
+        profile = self._client.get_me(grant.access_token)
+        site_id = select_jira_site(
+            self._client.get_accessible_resources(grant.access_token),
+            self._settings.jira_base_url,
+        )
+
+        account_id = profile["account_id"]
+        name = profile.get("name") or profile.get("nickname") or account_id
+        email = profile.get("email")
+
+        existing = self._users.get_by_account_id(account_id)
+        if existing is None:
+            user = self._users.add(
+                User(
+                    id=0,
+                    atlassian_account_id=account_id,
+                    name=name,
+                    email=email,
+                    role=self._role_for(email, None),
+                    jira_site_id=site_id,
+                )
+            )
+        else:
+            user = self._users.update(
+                existing.model_copy(
+                    update={
+                        "name": name,
+                        "email": email,
+                        "role": self._role_for(email, existing.role),
+                        "jira_site_id": site_id,
+                    }
+                )
+            )
+
+        self._users.save_tokens(user.id, grant.to_tokens(self._clock()))
+        return user
+
+
+class JiraAccessService:
+    """Gives other parts a valid Atlassian token for a user's Jira site."""
+
+    def __init__(
+        self,
+        users: UserRepository,
+        client: AtlassianClient,
+        clock: Callable[[], datetime] = _now,
+    ) -> None:
+        self._users = users
+        self._client = client
+        self._clock = clock
+
+    def get_jira_access(self, user: User) -> tuple[str, str]:
+        """Return ``(access_token, cloud_id)``, refreshing an expired token."""
+        tokens = self._users.get_tokens(user.id)
+        if tokens is None or not user.jira_site_id:
+            raise JiraAccessError("No Atlassian sign-in found for this user.")
+
+        if tokens.expires_at - EXPIRY_MARGIN <= self._clock():
+            if not tokens.refresh_token:
+                raise JiraAccessError("Atlassian session expired. Sign in again.")
+            try:
+                grant = self._client.refresh(tokens.refresh_token)
+            except AtlassianError as exc:
+                raise JiraAccessError(
+                    "Atlassian session expired. Sign in again."
+                ) from exc
+            refreshed = grant.to_tokens(self._clock())
+            if refreshed.refresh_token is None:  # not rotated: keep the old one
+                refreshed.refresh_token = tokens.refresh_token
+            self._users.save_tokens(user.id, refreshed)
+            tokens = refreshed
+
+        return tokens.access_token, user.jira_site_id
+
+
+# --------------------------------------------------------------------------- #
+# FastAPI dependencies
+# --------------------------------------------------------------------------- #
+SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_token_cipher(settings: SettingsDep) -> TokenCipher:
+    return FernetTokenCipher(settings.token_encryption_key)
+
+
+def get_jwt_codec(settings: SettingsDep) -> JwtCodec:
+    return JwtCodec(settings.jwt_secret, settings.jwt_algorithm)
+
+
+def get_atlassian_client(settings: SettingsDep) -> AtlassianClient:
+    return HttpAtlassianClient(settings)
+
+
+def get_user_repository(
+    session: SessionDep, cipher: Annotated[TokenCipher, Depends(get_token_cipher)]
+) -> UserRepository:
+    return UserRepository(session, cipher)
+
+
+UsersDep = Annotated[UserRepository, Depends(get_user_repository)]
+JwtDep = Annotated[JwtCodec, Depends(get_jwt_codec)]
+ClientDep = Annotated[AtlassianClient, Depends(get_atlassian_client)]
+
+
+def get_jira_access_service(users: UsersDep, client: ClientDep) -> JiraAccessService:
+    return JiraAccessService(users, client)
+
+
+def get_current_user(
+    users: UsersDep,
+    codec: JwtDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User:
+    unauthorized = HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "Not signed in.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None:
+        raise unauthorized
+    try:
+        payload = codec.decode(credentials.credentials, token_type="access")
+        user = users.get(int(payload["sub"]))
+    except (InvalidTokenError, KeyError, ValueError):
+        raise unauthorized from None
+    if user is None:
+        raise unauthorized
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require_role(*roles: Role) -> Callable[[User], User]:
+    """Dependency factory: allow only users holding one of ``roles``."""
+
+    def checker(user: CurrentUser) -> User:
+        if user.role not in roles:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed for your role.")
+        return user
+
+    return checker
+
+
+AdminUser = Annotated[User, Depends(require_role(Role.ADMIN))]
+
+
+def get_jira_access(user: User, session: Session) -> tuple[str, str]:
+    """Convenience entry point for code outside a request (e.g. scripts)."""
+    settings = get_settings()
+    users = UserRepository(session, FernetTokenCipher(settings.token_encryption_key))
+    return JiraAccessService(users, HttpAtlassianClient(settings)).get_jira_access(user)
+
+
+# --------------------------------------------------------------------------- #
+# Routes
+# --------------------------------------------------------------------------- #
+router = APIRouter(prefix="/auth", tags=["auth"])
+users_router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.get("/atlassian/login", summary="Start Sign in with Atlassian")
+def atlassian_login(
+    client: ClientDep, codec: JwtDep, settings: SettingsDep
+) -> RedirectResponse:
+    nonce = secrets.token_urlsafe(32)
+    state = codec.encode({"nonce": nonce}, token_type="oauth_state", ttl=STATE_TTL)
+    response = RedirectResponse(client.authorization_url(state), status.HTTP_302_FOUND)
+    response.set_cookie(
+        STATE_COOKIE,
+        nonce,
+        max_age=int(STATE_TTL.total_seconds()),
+        httponly=True,
+        samesite="lax",
+        secure=settings.atlassian_redirect_uri.startswith("https://"),
+    )
+    return response
+
+
+def _check_state(state: str | None, cookie_nonce: str | None, codec: JwtCodec) -> None:
+    """Block forged callbacks: the state must be ours, fresh and bound to
+    this browser via the nonce cookie."""
+    if not state or not cookie_nonce:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Missing OAuth state.")
+    try:
+        payload = codec.decode(state, token_type="oauth_state")
+    except InvalidTokenError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OAuth state.") from None
+    if not secrets.compare_digest(str(payload.get("nonce", "")), cookie_nonce):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OAuth state.")
+
+
+@router.get(
+    "/atlassian/callback",
+    response_model=TokenResponse,
+    summary="Atlassian redirects here after the user allows our app",
+)
+def atlassian_callback(
+    request: Request,
+    users: UsersDep,
+    client: ClientDep,
+    codec: JwtDep,
+    settings: SettingsDep,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> JSONResponse:
+    _check_state(state, request.cookies.get(STATE_COOKIE), codec)
+    if error or not code:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"Atlassian sign-in failed: {error or 'no code'}."
+        )
+
+    try:
+        user = AuthService(users, client, settings).sign_in(code)
+    except NoJiraSiteError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from None
+    except AtlassianError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+
+    token = codec.encode(
+        {"sub": str(user.id), "role": user.role.value},
+        token_type="access",
+        ttl=timedelta(minutes=settings.jwt_expire_minutes),
+    )
+    response = JSONResponse(TokenResponse(access_token=token, user=user).model_dump(mode="json"))
+    response.delete_cookie(STATE_COOKIE)
+    return response
+
+
+@router.get("/me", response_model=User, summary="The signed-in user")
+def read_me(user: CurrentUser) -> User:
+    return user
+
+
+@users_router.get("", response_model=list[User], summary="List users (admin)")
+def list_users(_: AdminUser, users: UsersDep) -> list[User]:
+    return users.list()
+
+
+@users_router.put("/{user_id}/role", response_model=User, summary="Change a role (admin)")
+def change_role(user_id: int, body: RoleUpdate, _: AdminUser, users: UsersDep) -> User:
+    try:
+        return users.set_role(user_id, body.role)
+    except NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.") from None

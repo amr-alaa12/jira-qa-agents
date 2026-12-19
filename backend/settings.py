@@ -1,0 +1,72 @@
+"""Application settings, read once from the environment (and ``.env``).
+
+Every secret (OAuth client secret, JWT key, token encryption key) comes from
+the environment only, never from code.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+ATLASSIAN_SCOPES = (
+    "read:jira-work",
+    "read:jira-user",
+    "read:me",
+    "offline_access",
+)
+
+
+class ConfigurationError(RuntimeError):
+    """A required setting is missing from the environment / ``.env``."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = f"sqlite:///{(ROOT_DIR / 'storage' / 'app.db').as_posix()}"
+
+    atlassian_client_id: str = ""
+    atlassian_client_secret: str = ""
+    atlassian_redirect_uri: str = "http://localhost:8000/auth/atlassian/callback"
+    atlassian_scopes: tuple[str, ...] = field(default=ATLASSIAN_SCOPES)
+
+    jira_base_url: str = ""
+    admin_email: str = ""
+
+    jwt_secret: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 8
+
+    token_encryption_key: str = ""
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        load_dotenv(ROOT_DIR / ".env")
+        env = os.environ
+        defaults = cls()
+        return cls(
+            database_url=env.get("DATABASE_URL", defaults.database_url),
+            atlassian_client_id=env.get("ATLASSIAN_CLIENT_ID", ""),
+            atlassian_client_secret=env.get("ATLASSIAN_CLIENT_SECRET", ""),
+            atlassian_redirect_uri=env.get(
+                "ATLASSIAN_REDIRECT_URI", defaults.atlassian_redirect_uri
+            ),
+            jira_base_url=env.get("JIRA_BASE_URL", "").rstrip("/"),
+            admin_email=env.get("ADMIN_EMAIL", "").strip().lower(),
+            jwt_secret=env.get("JWT_SECRET", ""),
+            jwt_expire_minutes=int(
+                env.get("JWT_EXPIRE_MINUTES", defaults.jwt_expire_minutes)
+            ),
+            token_encryption_key=env.get("TOKEN_ENCRYPTION_KEY", ""),
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings.from_env()
