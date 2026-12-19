@@ -7,7 +7,7 @@ import pytest
 from backend.api.stories import fake_fetch_stories, get_story_fetcher
 from backend.main import app
 from backend.schemas import Story
-from tests.conftest import SITE_ID, auth_header, expire_tokens
+from tests.conftest import OTHER_SITE_ID, SITE_ID, auth_header, expire_tokens, sign_in
 
 
 class RecordingFetcher:
@@ -47,6 +47,7 @@ def test_sync_imports_with_the_users_own_jira_access(client, lead_token, fetcher
     assert response.status_code == 200
     assert response.json() == {
         "project_key": "KAN",
+        "site_id": SITE_ID,
         "imported": 2,
         "keys": ["KAN-1", "KAN-2"],
     }
@@ -176,3 +177,43 @@ def test_user_who_never_synced_sees_no_stories(client, admin_token, lead_token, 
     )
     assert client.get("/stories", headers=auth_header(lead_token)).json() == []
     assert client.get("/stories/KAN-1", headers=auth_header(lead_token)).status_code == 404
+
+
+class PerSiteFetcher:
+    """fetch_stories whose stories depend on the Jira site asked for."""
+
+    def __call__(self, project_key: str, access_token: str, cloud_id: str) -> list[Story]:
+        return [Story(key=f"{project_key}-1", title=f"From {cloud_id}")]
+
+
+def test_sync_and_read_stories_per_jira_site(client, atlassian, open_sign_in):
+    app.dependency_overrides[get_story_fetcher] = PerSiteFetcher
+    token = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")["access_token"]
+    headers = auth_header(token)
+
+    default = client.post("/stories/sync", json={"project_key": "KAN"}, headers=headers)
+    assert default.json()["site_id"] == OTHER_SITE_ID
+    chosen = client.post(
+        "/stories/sync", json={"project_key": "KAN", "site_id": SITE_ID}, headers=headers
+    )
+    assert chosen.json()["site_id"] == SITE_ID
+
+    assert len(client.get("/stories", headers=headers).json()) == 2
+    one_site = client.get("/stories", params={"site_id": SITE_ID}, headers=headers).json()
+    assert [s["title"] for s in one_site] == [f"From {SITE_ID}"]
+    story = client.get("/stories/KAN-1", params={"site_id": SITE_ID}, headers=headers)
+    assert story.json()["title"] == f"From {SITE_ID}"
+
+
+def test_unknown_site_is_rejected(client, lead_token, fetcher):
+    headers = auth_header(lead_token)
+    sync = client.post(
+        "/stories/sync", json={"project_key": "KAN", "site_id": "not-mine"}, headers=headers
+    )
+    assert sync.status_code == 400
+    assert fetcher.calls == []
+    listing = client.get("/stories", params={"site_id": "not-mine"}, headers=headers)
+    assert listing.status_code == 400
+    assert client.get(
+        "/stories/KAN-1", params={"site_id": "not-mine"}, headers=headers
+    ).status_code == 400

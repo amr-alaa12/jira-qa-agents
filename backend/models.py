@@ -3,9 +3,10 @@
 Only the repositories read or write these collections. Document shapes:
 
 users      {_id: int, atlassian_account_id, name, email, role, jira_site_id,
+            jira_sites: [{id, url, name}],
             access_token_encrypted, refresh_token_encrypted, token_expires_at,
             created_at, updated_at}
-stories    {_id: <Jira key>, key, project_key, title, description,
+stories    {_id: ObjectId, site_id: <Jira cloud ID>, key, project_key, title, description,
             acceptance_criteria: [str], priority, story_points, status,
             visible_to: [user id], imported_by_id, imported_at}
 feedback   {_id: int, story_key, source, track, text, created_at}
@@ -36,7 +37,8 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("email", ASCENDING)]),
     ],
     STORIES: [
-        IndexModel([("key", ASCENDING)], unique=True),
+        IndexModel([("site_id", ASCENDING), ("key", ASCENDING)], unique=True),
+        IndexModel([("key", ASCENDING)]),
         IndexModel([("visible_to", ASCENDING)]),
         IndexModel([("project_key", ASCENDING)]),
     ],
@@ -45,6 +47,11 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("story_key", ASCENDING), ("run_number", ASCENDING)], unique=True)
     ],
     ARTIFACTS: [IndexModel([("story_key", ASCENDING), ("kind", ASCENDING)])],
+}
+
+# Indexes from earlier versions, dropped at start-up.
+OBSOLETE_INDEXES: dict[str, list[str]] = {
+    STORIES: ["key_1"],  # stories were unique by key before they were per site
 }
 
 

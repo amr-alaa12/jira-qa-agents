@@ -24,6 +24,14 @@ class Role(str, Enum):
 ArtifactKind = Literal["tests", "code", "log", "report"]
 
 
+class JiraSite(BaseModel):
+    """A Jira Cloud site the user granted our app access to."""
+
+    id: str  # Atlassian cloud ID
+    url: str
+    name: str = ""
+
+
 class User(BaseModel):
     """A signed-in user. Atlassian tokens are never part of this model."""
 
@@ -34,7 +42,8 @@ class User(BaseModel):
     name: str
     email: str | None = None
     role: Role = Role.TEAM_LEAD
-    jira_site_id: str | None = None
+    jira_site_id: str | None = None  # default site for syncing
+    jira_sites: list[JiraSite] = Field(default_factory=list)
 
 
 class AtlassianTokens(BaseModel):
@@ -78,9 +87,14 @@ class TokenResponse(BaseModel):
 
 class SyncRequest(BaseModel):
     project_key: str = Field(min_length=1, max_length=50)
+    site_id: str | None = Field(
+        default=None,
+        description="One of your Jira sites (see GET /auth/me); default: your first site.",
+    )
 
 
 class SyncResponse(BaseModel):
     project_key: str
+    site_id: str
     imported: int
     keys: list[str]

@@ -23,6 +23,16 @@ ATLASSIAN_SCOPES = (
 )
 
 
+def normalize_site_url(url: str) -> str:
+    """Compare Jira sites by URL regardless of case or a trailing slash."""
+    return url.strip().rstrip("/").lower()
+
+
+def parse_site_list(value: str) -> tuple[str, ...]:
+    """``"https://a.atlassian.net, https://b.atlassian.net"`` -> normalized URLs."""
+    return tuple(normalize_site_url(part) for part in value.split(",") if part.strip())
+
+
 class ConfigurationError(RuntimeError):
     """A required setting is missing from the environment / ``.env``."""
 
@@ -38,7 +48,9 @@ class Settings:
     atlassian_redirect_uri: str = "http://localhost:8000/auth/atlassian/callback"
     atlassian_scopes: tuple[str, ...] = field(default=ATLASSIAN_SCOPES)
 
-    jira_base_url: str = ""
+    # Jira sites whose members may sign in. Empty: any Atlassian user with a
+    # Jira site can sign in and try the project with their own Jira.
+    allowed_jira_sites: tuple[str, ...] = ()
     admin_email: str = ""
 
     jwt_secret: str = ""
@@ -60,7 +72,7 @@ class Settings:
             atlassian_redirect_uri=env.get(
                 "ATLASSIAN_REDIRECT_URI", defaults.atlassian_redirect_uri
             ),
-            jira_base_url=env.get("JIRA_BASE_URL", "").rstrip("/"),
+            allowed_jira_sites=parse_site_list(env.get("ALLOWED_JIRA_SITES", "")),
             admin_email=env.get("ADMIN_EMAIL", "").strip().lower(),
             jwt_secret=env.get("JWT_SECRET", ""),
             jwt_expire_minutes=int(

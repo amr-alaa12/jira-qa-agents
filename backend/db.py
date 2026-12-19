@@ -12,7 +12,7 @@ from functools import lru_cache
 from pymongo import MongoClient, ReturnDocument
 from pymongo.database import Database
 
-from backend.models import COUNTERS, INDEXES
+from backend.models import COUNTERS, INDEXES, OBSOLETE_INDEXES, STORIES
 from backend.settings import get_settings
 
 
@@ -32,10 +32,22 @@ def get_database() -> Database:
 
 
 def init_db(db: Database | None = None) -> None:
-    """Create the collections' indexes (idempotent)."""
+    """Create the collections' indexes and upgrade older data (idempotent)."""
     db = get_database() if db is None else db
+    _drop_obsolete_indexes(db)
+    # Stories saved before they were stored per Jira site; the next
+    # POST /stories/sync imports them again.
+    db[STORIES].delete_many({"site_id": {"$exists": False}})
     for collection, indexes in INDEXES.items():
         db[collection].create_indexes(indexes)
+
+
+def _drop_obsolete_indexes(db: Database) -> None:
+    for collection, names in OBSOLETE_INDEXES.items():
+        existing = db[collection].index_information()
+        for name in names:
+            if name in existing and existing[name].get("unique"):
+                db[collection].drop_index(name)
 
 
 def next_id(db: Database, collection: str) -> int:

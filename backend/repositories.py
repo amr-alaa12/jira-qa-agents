@@ -54,12 +54,14 @@ class _Repository:
 
 
 class StoryRepository(_Repository):
-    """Stories, plus which users may see each one.
+    """Stories, per Jira site, plus which users may see each one.
 
-    ``visible_to`` holds the ids of the users whose own Jira returned the
-    story, so every user only ever sees stories they can open in Jira.
-    ``get`` / ``list`` are for system code (the Designer); API endpoints use
-    ``get_for_user`` / ``list_for_user``.
+    A story is identified by its Jira site (cloud ID) and key, because two
+    teams' sites can both have a ``KAN-1``. ``visible_to`` holds the ids of
+    the users whose own Jira returned the story, so every user only ever sees
+    stories they can open in Jira. ``get`` / ``list`` are for system code
+    (the Designer); API endpoints use ``get_for_user`` / ``list_for_user``.
+    ``site_id=None`` on a lookup means "any site".
     """
 
     collection_name = STORIES
@@ -80,13 +82,19 @@ class StoryRepository(_Repository):
     def _to_schema(doc: Document) -> Story:
         return Story.model_validate(doc)
 
+    @staticmethod
+    def _query(key: str, site_id: str | None) -> Document:
+        return {"key": key} if site_id is None else {"key": key, "site_id": site_id}
+
     def _find(self, query: Document) -> list[Story]:
-        docs = self._collection.find(query).sort("key", ASCENDING)
+        docs = self._collection.find(query).sort([("key", ASCENDING), ("site_id", ASCENDING)])
         return [self._to_schema(doc) for doc in docs]
 
-    def add(self, story: Story, imported_by: int | None = None) -> Story:
+    def add(
+        self, story: Story, imported_by: int | None = None, site_id: str | None = None
+    ) -> Story:
         doc = {
-            "_id": story.key,
+            "site_id": site_id,
             "key": story.key,
             **self._fields(story),
             "visible_to": [] if imported_by is None else [imported_by],
@@ -96,28 +104,39 @@ class StoryRepository(_Repository):
         self._collection.insert_one(doc)
         return self._to_schema(doc)
 
-    def get(self, key: str) -> Story | None:
-        doc = self._collection.find_one({"_id": key})
+    def get(self, key: str, site_id: str | None = None) -> Story | None:
+        doc = self._collection.find_one(self._query(key, site_id))
         return self._to_schema(doc) if doc else None
 
-    def list(self) -> list[Story]:
-        return self._find({})
+    def list(self, site_id: str | None = None) -> list[Story]:
+        return self._find({} if site_id is None else {"site_id": site_id})
 
-    def get_for_user(self, key: str, user_id: int) -> Story | None:
-        doc = self._collection.find_one({"_id": key, "visible_to": user_id})
+    def get_for_user(
+        self, key: str, user_id: int, site_id: str | None = None
+    ) -> Story | None:
+        doc = self._collection.find_one({**self._query(key, site_id), "visible_to": user_id})
         return self._to_schema(doc) if doc else None
 
-    def list_for_user(self, user_id: int) -> list[Story]:
-        return self._find({"visible_to": user_id})
+    def list_for_user(self, user_id: int, site_id: str | None = None) -> list[Story]:
+        query: Document = {"visible_to": user_id}
+        if site_id is not None:
+            query["site_id"] = site_id
+        return self._find(query)
 
-    def update(self, story: Story) -> Story:
+    def update(self, story: Story, site_id: str | None = None) -> Story:
         doc = self._update_one(
-            {"_id": story.key}, self._fields(story), f"Story {story.key} not found."
+            self._query(story.key, site_id), self._fields(story), f"Story {story.key} not found."
         )
         return self._to_schema(doc)
 
-    def sync_for_user(self, user_id: int, project_key: str, stories: list[Story]) -> None:
-        """Save what ``user_id``'s own Jira returned for ``project_key``.
+    def sync_for_user(
+        self,
+        user_id: int,
+        project_key: str,
+        stories: list[Story],
+        site_id: str | None = None,
+    ) -> None:
+        """Save what ``user_id``'s own Jira site returned for ``project_key``.
 
         New stories are inserted, existing ones refreshed, the user is added
         to each story's ``visible_to``, and removed from the project's stories
@@ -126,10 +145,9 @@ class StoryRepository(_Repository):
         now = utcnow()
         for story in stories:
             self._collection.update_one(
-                {"_id": story.key},
+                {"site_id": site_id, "key": story.key},
                 {
                     "$set": {
-                        "key": story.key,
                         "project_key": project_key,
                         **self._fields(story),
                         "imported_by_id": user_id,
@@ -141,8 +159,9 @@ class StoryRepository(_Repository):
             )
         self._collection.update_many(
             {
+                "site_id": site_id,
                 "project_key": project_key,
-                "_id": {"$nin": [story.key for story in stories]},
+                "key": {"$nin": [story.key for story in stories]},
                 "visible_to": user_id,
             },
             {"$pull": {"visible_to": user_id}},
@@ -299,7 +318,9 @@ class UserRepository(_Repository):
         return [self._to_schema(doc) for doc in self._collection.find().sort("_id", ASCENDING)]
 
     def update(self, user: User) -> User:
-        fields = user.model_dump(include={"name", "email", "role", "jira_site_id"}, mode="json")
+        fields = user.model_dump(
+            include={"name", "email", "role", "jira_site_id", "jira_sites"}, mode="json"
+        )
         return self._to_schema(self._set(user.id, fields))
 
     def set_role(self, user_id: int, role: Role) -> User:

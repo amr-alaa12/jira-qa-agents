@@ -24,10 +24,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pymongo.database import Database
 
 from backend.db import get_database
-from backend.domain import AtlassianTokens, Role, RoleUpdate, TokenResponse, User
+from backend.domain import AtlassianTokens, JiraSite, Role, RoleUpdate, TokenResponse, User
 from backend.repositories import NotFoundError, UserRepository
 from backend.security import FernetTokenCipher, InvalidTokenError, JwtCodec, TokenCipher
-from backend.settings import ConfigurationError, Settings, get_settings
+from backend.settings import ConfigurationError, Settings, get_settings, normalize_site_url
 
 AUTHORIZE_URL = "https://auth.atlassian.com/authorize"
 TOKEN_URL = "https://auth.atlassian.com/oauth/token"
@@ -173,7 +173,11 @@ class HttpAtlassianClient:
 # Services
 # --------------------------------------------------------------------------- #
 class NoJiraSiteError(Exception):
-    """The Atlassian account cannot open our Jira site."""
+    """The Atlassian account has no Jira site this deployment accepts."""
+
+
+class UnknownJiraSiteError(Exception):
+    """A request named a Jira site the user did not grant us at sign-in."""
 
 
 class JiraAccessError(Exception):
@@ -184,17 +188,48 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def select_jira_site(resources: list[dict[str, Any]], jira_base_url: str) -> str:
-    """Return the cloud ID of our Jira site (or the first site if none is set)."""
-    if jira_base_url:
-        wanted = jira_base_url.rstrip("/").lower()
-        for site in resources:
-            if str(site.get("url", "")).rstrip("/").lower() == wanted:
-                return site["id"]
-        raise NoJiraSiteError(f"This account has no access to {jira_base_url}.")
-    if not resources:
-        raise NoJiraSiteError("This account has no Jira site.")
-    return resources[0]["id"]
+def _is_jira_resource(resource: dict[str, Any]) -> bool:
+    """Atlassian lists every product the user granted; keep Jira sites only."""
+    scopes = resource.get("scopes")
+    return scopes is None or any("jira" in str(scope) for scope in scopes)
+
+
+def select_jira_sites(
+    resources: list[dict[str, Any]], allowed_sites: tuple[str, ...] = ()
+) -> list[JiraSite]:
+    """The Jira sites a user may work with.
+
+    ``allowed_sites`` empty: every Jira site the user granted (open sign-in).
+    Otherwise only those sites, and sign-in is refused if none match.
+    """
+    sites = [
+        JiraSite(
+            id=str(resource["id"]),
+            url=str(resource.get("url", "")).rstrip("/"),
+            name=str(resource.get("name", "")),
+        )
+        for resource in resources
+        if resource.get("id") and _is_jira_resource(resource)
+    ]
+    if allowed_sites:
+        sites = [site for site in sites if normalize_site_url(site.url) in allowed_sites]
+        if not sites:
+            raise NoJiraSiteError(
+                "This Atlassian account has no access to "
+                f"{' or '.join(allowed_sites)}. Ask the team to add you to that Jira site."
+            )
+    if not sites:
+        raise NoJiraSiteError(
+            "This Atlassian account has no Jira site. Create a free one at "
+            "atlassian.com, then sign in again and grant access to it."
+        )
+    return sites
+
+
+def _default_site_id(sites: list[JiraSite], current: str | None) -> str:
+    """Keep the user's current default site while they still have it."""
+    ids = [site.id for site in sites]
+    return current if current in ids else ids[0]
 
 
 class AuthService:
@@ -221,9 +256,9 @@ class AuthService:
     def sign_in(self, code: str) -> User:
         grant = self._client.exchange_code(code)
         profile = self._client.get_me(grant.access_token)
-        site_id = select_jira_site(
+        sites = select_jira_sites(
             self._client.get_accessible_resources(grant.access_token),
-            self._settings.jira_base_url,
+            self._settings.allowed_jira_sites,
         )
 
         account_id = profile.get("account_id")
@@ -241,7 +276,8 @@ class AuthService:
                     name=name,
                     email=email,
                     role=self._role_for(email, None),
-                    jira_site_id=site_id,
+                    jira_site_id=_default_site_id(sites, None),
+                    jira_sites=sites,
                 )
             )
         else:
@@ -251,7 +287,8 @@ class AuthService:
                         "name": name,
                         "email": email,
                         "role": self._role_for(email, existing.role),
-                        "jira_site_id": site_id,
+                        "jira_site_id": _default_site_id(sites, existing.jira_site_id),
+                        "jira_sites": sites,
                     }
                 )
             )
@@ -273,10 +310,14 @@ class JiraAccessService:
         self._client = client
         self._clock = clock
 
-    def get_jira_access(self, user: User) -> tuple[str, str]:
-        """Return ``(access_token, cloud_id)``, refreshing an expired token."""
+    def get_jira_access(self, user: User, site_id: str | None = None) -> tuple[str, str]:
+        """Return ``(access_token, cloud_id)``, refreshing an expired token.
+
+        ``site_id`` picks one of the user's Jira sites; default: their default.
+        """
+        cloud_id = resolve_site_id(user, site_id)
         tokens = self._users.get_tokens(user.id)
-        if tokens is None or not user.jira_site_id:
+        if tokens is None or not cloud_id:
             raise JiraAccessError("No Atlassian sign-in found for this user.")
 
         if tokens.expires_at - EXPIRY_MARGIN <= self._clock():
@@ -294,7 +335,18 @@ class JiraAccessService:
             self._users.save_tokens(user.id, refreshed)
             tokens = refreshed
 
-        return tokens.access_token, user.jira_site_id
+        return tokens.access_token, cloud_id
+
+
+def resolve_site_id(user: User, site_id: str | None) -> str | None:
+    """``site_id`` if the user granted it at sign-in, else their default site."""
+    if site_id is None:
+        return user.jira_site_id
+    if site_id not in {site.id for site in user.jira_sites}:
+        raise UnknownJiraSiteError(
+            f"Jira site {site_id} is not one of yours. See GET /auth/me for your sites."
+        )
+    return site_id
 
 
 # --------------------------------------------------------------------------- #
@@ -376,14 +428,18 @@ def require_role(*roles: Role) -> Callable[[User], User]:
 AdminUser = Annotated[User, Depends(require_role(Role.ADMIN))]
 
 
-def get_jira_access(user: User, db: Database | None = None) -> tuple[str, str]:
+def get_jira_access(
+    user: User, db: Database | None = None, site_id: str | None = None
+) -> tuple[str, str]:
     """Convenience entry point for code outside a request (e.g. scripts)."""
     settings = get_settings()
     users = UserRepository(
         get_database() if db is None else db,
         FernetTokenCipher(settings.token_encryption_key),
     )
-    return JiraAccessService(users, HttpAtlassianClient(settings)).get_jira_access(user)
+    return JiraAccessService(users, HttpAtlassianClient(settings)).get_jira_access(
+        user, site_id
+    )
 
 
 # --------------------------------------------------------------------------- #

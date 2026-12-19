@@ -8,6 +8,7 @@ fake client: no test ever calls Atlassian or Jira.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -19,7 +20,7 @@ os.environ.update(
         "MONGODB_DB": "jira_qa_agents_test",
         "ATLASSIAN_CLIENT_ID": "test-client-id",
         "ATLASSIAN_CLIENT_SECRET": "test-client-secret",
-        "JIRA_BASE_URL": "https://our-team.atlassian.net",
+        "ALLOWED_JIRA_SITES": "https://our-team.atlassian.net",
         "ADMIN_EMAIL": "admin@example.com",
         "JWT_SECRET": "test-jwt-secret-that-is-long-enough-for-hs256",
         "TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode(),
@@ -42,10 +43,11 @@ from backend.auth import (  # noqa: E402
 from backend.db import get_database, init_db  # noqa: E402
 from backend.main import app  # noqa: E402
 from backend.security import FernetTokenCipher  # noqa: E402
-from backend.settings import get_settings  # noqa: E402
+from backend.settings import Settings, get_settings  # noqa: E402
 
 SITE_ID = "cloud-123"
 SITE_URL = "https://our-team.atlassian.net"
+OTHER_SITE_ID = "other-site"
 
 
 class FakeAtlassianClient:
@@ -54,7 +56,7 @@ class FakeAtlassianClient:
     def __init__(self) -> None:
         self.profiles: dict[str, dict] = {}
         self.resources: list[dict] = [
-            {"id": "other-site", "url": "https://elsewhere.atlassian.net"},
+            {"id": OTHER_SITE_ID, "url": "https://elsewhere.atlassian.net"},
             {"id": SITE_ID, "url": SITE_URL},
         ]
         self.expires_in = 3600
@@ -139,6 +141,14 @@ def client(atlassian: FakeAtlassianClient) -> TestClient:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def open_sign_in(client: TestClient) -> Settings:
+    """ALLOWED_JIRA_SITES empty: anyone with a Jira site may sign in."""
+    settings = dataclasses.replace(get_settings(), allowed_jira_sites=())
+    app.dependency_overrides[get_settings] = lambda: settings
+    return settings
 
 
 def sign_in(client: TestClient, atlassian: FakeAtlassianClient, code: str,

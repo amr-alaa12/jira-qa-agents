@@ -12,8 +12,10 @@ from backend.auth import (
     JiraAccessError,
     JiraAccessService,
     NoJiraSiteError,
-    select_jira_site,
+    UnknownJiraSiteError,
+    select_jira_sites,
 )
+from backend.db import init_db
 from backend.domain import Artifact, AtlassianTokens, Feedback, Role, User
 from backend.repositories import (
     DEFAULT_CONFIG,
@@ -26,7 +28,15 @@ from backend.repositories import (
     UserRepository,
 )
 from backend.schemas import Config, Failure, RunResult, Story
-from tests.conftest import SITE_ID, auth_header, expire_tokens, sign_in
+from backend.settings import parse_site_list
+from tests.conftest import (
+    OTHER_SITE_ID,
+    SITE_ID,
+    SITE_URL,
+    auth_header,
+    expire_tokens,
+    sign_in,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -104,6 +114,36 @@ def test_story_repository_resync_removes_stories_the_user_lost(db):
 
     assert [s.key for s in repo.list_for_user(1)] == ["KAN-1", "OTHER-1"]
     assert repo.get("KAN-2") is not None  # kept for others / history
+
+
+def test_story_repository_keeps_the_same_key_apart_per_site(db):
+    repo = StoryRepository(db)
+    repo.sync_for_user(1, "KAN", [_story(title="Team A")], site_id="site-a")
+    repo.sync_for_user(2, "KAN", [_story(title="Team B")], site_id="site-b")
+
+    assert repo.get("KAN-1", "site-a").title == "Team A"  # not overwritten
+    assert repo.get("KAN-1", "site-b").title == "Team B"
+    assert repo.get_for_user("KAN-1", 1).title == "Team A"
+    assert repo.get_for_user("KAN-1", 1, "site-b") is None
+    assert len(repo.list()) == 2
+    assert [s.title for s in repo.list("site-b")] == ["Team B"]
+
+    repo.sync_for_user(1, "KAN", [], site_id="site-b")  # other site: no effect on A
+    assert repo.get_for_user("KAN-1", 1) is not None
+
+
+def test_init_db_upgrades_stories_saved_before_sites(db):
+    db["stories"].drop_indexes()
+    db["stories"].create_index("key", unique=True)
+    db["stories"].insert_one({"_id": "KAN-1", "key": "KAN-1", "title": "old"})
+
+    init_db(db)
+
+    assert db["stories"].count_documents({}) == 0  # re-imported on next sync
+    assert not db["stories"].index_information()["key_1"].get("unique")
+    repo = StoryRepository(db)
+    repo.add(_story(), site_id="site-a")
+    repo.add(_story(), site_id="site-b")  # same key, other site: allowed
 
 
 def test_story_repository_add_makes_story_visible_to_importer(db):
@@ -241,7 +281,8 @@ def test_callback_creates_team_lead_and_returns_jwt(client, atlassian):
     body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
     assert body["token_type"] == "bearer"
     assert body["user"]["role"] == "team_lead"
-    assert body["user"]["jira_site_id"] == SITE_ID  # matched JIRA_BASE_URL
+    assert body["user"]["jira_site_id"] == SITE_ID  # matched ALLOWED_JIRA_SITES
+    assert [site["id"] for site in body["user"]["jira_sites"]] == [SITE_ID]
 
     me = client.get("/auth/me", headers=auth_header(body["access_token"]))
     assert me.status_code == 200
@@ -367,10 +408,52 @@ def test_login_refuses_open_redirects(client, next_path):
     assert response.status_code == 400
 
 
-def test_select_jira_site_without_base_url_takes_first():
-    assert select_jira_site([{"id": "a", "url": "u"}], "") == "a"
-    with pytest.raises(NoJiraSiteError):
-        select_jira_site([], "")
+RESOURCES = [
+    {"id": "a", "url": "https://a.atlassian.net", "name": "A", "scopes": ["read:jira-work"]},
+    {"id": "wiki", "url": "https://w.atlassian.net", "scopes": ["read:confluence-content"]},
+    {"id": "b", "url": "https://B.atlassian.net/", "name": "B"},
+]
+
+
+def test_select_jira_sites_without_allowed_sites_takes_every_jira_site():
+    sites = select_jira_sites(RESOURCES)
+    assert [(s.id, s.url, s.name) for s in sites] == [
+        ("a", "https://a.atlassian.net", "A"),
+        ("b", "https://B.atlassian.net", "B"),  # the Confluence site is skipped
+    ]
+    with pytest.raises(NoJiraSiteError, match="no Jira site"):
+        select_jira_sites([])
+
+
+def test_select_jira_sites_with_allowed_sites():
+    allowed = parse_site_list(" https://b.atlassian.net/ , ")
+    assert allowed == ("https://b.atlassian.net",)
+    assert [s.id for s in select_jira_sites(RESOURCES, allowed)] == ["b"]
+    with pytest.raises(NoJiraSiteError, match="no access to https://c.atlassian.net"):
+        select_jira_sites(RESOURCES, ("https://c.atlassian.net",))
+
+
+def test_anyone_can_sign_in_when_no_sites_are_configured(client, atlassian, open_sign_in):
+    atlassian.resources = [{"id": "solo", "url": "https://solo.atlassian.net"}]
+    body = sign_in(client, atlassian, "guest", "acc-guest", "guest@gmail.com")
+    assert body["user"]["role"] == "team_lead"
+    assert body["user"]["jira_site_id"] == "solo"
+
+
+def test_open_sign_in_keeps_all_sites_and_the_chosen_default(
+    client, atlassian, open_sign_in
+):
+    body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    assert [s["id"] for s in body["user"]["jira_sites"]] == [OTHER_SITE_ID, SITE_ID]
+    assert body["user"]["jira_site_id"] == OTHER_SITE_ID
+
+    atlassian.resources = list(reversed(atlassian.resources))
+    again = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    assert again["user"]["jira_site_id"] == OTHER_SITE_ID  # default is kept
+
+    atlassian.resources = [{"id": SITE_ID, "url": SITE_URL}]
+    lost = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    assert lost["user"]["jira_site_id"] == SITE_ID  # access to the old one is gone
 
 
 @pytest.mark.parametrize("header", [None, "Bearer not-a-jwt", "Basic abc"])
@@ -419,6 +502,16 @@ def test_get_jira_access_when_refresh_is_revoked(client, atlassian, db, cipher):
     service, users = _service(db, cipher, atlassian)
     with pytest.raises(JiraAccessError):
         service.get_jira_access(users.get(body["user"]["id"]))
+
+
+def test_get_jira_access_for_a_chosen_site(client, atlassian, db, cipher, open_sign_in):
+    body = sign_in(client, atlassian, "lead", "acc-lead", "lead@example.com")
+    service, users = _service(db, cipher, atlassian)
+    user = users.get(body["user"]["id"])
+    assert service.get_jira_access(user)[1] == OTHER_SITE_ID
+    assert service.get_jira_access(user, SITE_ID)[1] == SITE_ID
+    with pytest.raises(UnknownJiraSiteError):
+        service.get_jira_access(user, "someone-elses-site")
 
 
 def test_get_jira_access_without_sign_in(db, cipher, atlassian):
