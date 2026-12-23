@@ -2,97 +2,84 @@
 
 [![CI Status](https://github.com/amr-alaa12/jira-qa-agents/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amr-alaa12/jira-qa-agents/actions/workflows/ci.yml)
 [![Python 3.10 | 3.11 | 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
-[![Model Policy](https://img.shields.io/badge/models-100%25%20Self--Made%20(Zero%20APIs)-success.svg)](README.md)
-[![Tests](https://img.shields.io/badge/tests-134%20passed-brightgreen.svg)](generator/tests/)
 
-**A Multi-Agent LLM Framework for Automated UI Test Generation, Quality Review, and Self-Healing**  
+**Jira UI Automation System Using Self-Healing**  
 *Graduation Project 2026/2027 — Faculty of Computer Science, Misr International University (MIU)*  
 **Supervision:** Dr. Nada Shorim, Eng. Asmaa Maher
 **Team Members:** Amr Alaa (Lead), Zayd Ali, Ahmed Hesham, Omar Rashwan, Moataz
 
 ---
 
-## 🛡️ Team Collaboration & Safe Push Guide (Direct to Main)
-
-Since all team members push directly to `main`, we enforce **automated local guardrails and cloud CI** so no one accidentally breaks the branch:
-
-### 1. One-Time Setup for Every Member
-Run the installer to activate the Git Pre-Push Guardrail:
-- **Windows (Double-click):** `install_hooks.bat`
-- **Or in terminal:**
-  ```bash
-  python scripts/install_hooks.py
-  ```
-
-### 2. How the Pre-Push Guardrail Protects You
-Every time you run `git push origin main`, Git automatically verifies:
-1. **Python Syntax:** Confirms zero syntax errors or broken imports across all files.
-2. **Academic Compliance:** Confirms zero forbidden ready-made AI APIs (`openai`, `anthropic`, `google.generativeai`, `transformers`, `langchain`, `crewai`).
-3. **Unit Tests:** Executes the full 134-test suite.
-
-> **Note:** If any test or syntax check fails, Git **cancels the push locally** before it reaches GitHub, protecting your teammates from broken pulls.
-
-### 3. Safe Push Command (Avoid Merge Conflicts)
-Before pushing, always rebase to pull your teammates' latest work cleanly on top:
-```bash
-git pull --rebase origin main && git push origin main
-```
-
----
-
 ## Project Overview
 
-Jira QA Agents is a research project exploring the use of Large Language Models (LLMs) and multi-agent systems to automate the software UI testing lifecycle.
+The system takes a Jira user story with acceptance criteria and generates the code for it, together with the **unit tests** (pytest) that check it. Two independent tracks write the tests and the code, so a mistake in one is caught by the other. Every failure is classified before anything is repaired, only the failed track is generated again, and a human expert approves the result.
 
-The proposed framework transforms Jira user stories and acceptance criteria into executable UI test scripts, evaluates test failures, and investigates self-healing techniques to improve test robustness as web applications evolve.
+## How It Works
 
-## Research Objectives
+1. **Input:** the user signs in with Jira and the stories are synced with their acceptance criteria.
+2. **Generation:** the Designer sends one brief to the tests track and one to the code track. Models A and B each write a candidate for both tracks. Neither track sees the other's output.
+3. **Review:** a different model scores the candidates. The best tests (T\*) and the best code (C\*) are kept, and each must reach the score threshold.
+4. **Execution:** the tests run against the code in a sandbox, several times, to reveal flaky tests.
+5. **Triage:** each failure is a test case issue, a code bug, flaky, or an environment error.
+6. **Heal or escalate:** the failed track is generated again with its feedback, which uses one heal. Environment errors are only re-run. When no heals are left, the story goes to a human.
+7. **Evidence report:** a human expert reviews the tests, code, scores and runs, and approves the story.
 
-- **Requirements Analysis:** Extract user stories and acceptance criteria from Jira and identify ambiguity or quality issues.
-- **Requirements Classification:** Classify requirements as Functional Requirements (FR) or Non-Functional Requirements (NFR), including relevant quality attributes.
-- **Test Case Generation:** Generate structured test cases from user stories and acceptance criteria using LLM-based agents.
-- **Test Script Generation:** Convert generated test cases into executable UI automation scripts using Playwright and Python.
-- **Multi-Agent Orchestration:** Investigate how specialized AI agents can collaborate to generate, review, and improve test artifacts.
-- **Failure Analysis:** Analyze execution failures to distinguish potential locator issues from other test or application failures.
-- **Self-Healing UI Tests:** Investigate techniques for identifying replacement UI elements and repairing broken locators.
-- **Evaluation:** Measure test-generation quality, execution success, repair accuracy, and overall framework performance.
+## Project Structure
 
-## Proposed Workflow
+| Folder | Contents |
+| :--- | :--- |
+| `backend/` | The API, the database code and the Designer (see below) |
+| `datasets/` | `scenarios/`: the 18 test scenarios used to check the pipeline |
+| `tests/` | Tests of the backend and the Designer |
+| `jira/` | Command-line Jira connector |
+| `generator/`, `model/`, `data/`, `app/`, `examples/` | The first prototype: requirement classifier, test case generator and Streamlit demo |
 
-1. Retrieve user stories and acceptance criteria from Jira.
-2. Analyze requirements quality and detect ambiguity.
-3. Classify requirements and identify relevant quality attributes.
-4. Generate test cases from acceptance criteria.
-5. Generate executable Playwright test scripts.
-6. Execute tests and collect results.
-7. Analyze failures and investigate possible locator repairs.
-8. Re-run repaired tests and evaluate the results.
+Main files in `backend/`:
 
-## Planned Technology Stack
+| File | Purpose |
+| :--- | :--- |
+| `schemas.py` | The data formats shared by all parts |
+| `designer.py` | Takes one story through the whole pipeline |
+| `heal_control.py` | Recommends the heal limit and decides heal or escalate |
+| `artifacts.py`, `evidence_report.py` | Save the tests, code, logs and reports under `storage/artifacts/` |
+| `story_runs.py` | Saves the status and heals of each run |
+| `main.py`, `api/`, `auth.py` | FastAPI application, endpoints and Jira sign-in |
+| `db.py`, `models.py`, `repositories.py` | MongoDB access |
 
-- **Programming Language:** Python
-- **Artificial Intelligence:** Large Language Models (LLMs)
-- **Architecture:** Multi-agent system
-- **Requirements Source:** Jira REST API
-- **UI Automation:** Playwright
-- **Test Framework:** pytest
-- **Version Control:** Git and GitHub
+The generators, Reviewer, Sandbox and Triage are passed to the Designer as parameters. They are fakes in the tests until the real ones are added.
 
-Specific libraries and orchestration frameworks will be selected as the implementation develops.
+## Getting Started
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env               # then fill in the values
+uvicorn backend.main:app --reload  # needs a running MongoDB
+```
+
+Run the tests (no MongoDB or API keys needed):
+
+```bash
+pytest
+```
+
+GitHub Actions runs the same tests on every push.
+
+## Technology Stack
+
+- **Backend:** Python, FastAPI, Pydantic
+- **Database:** MongoDB
+- **Requirements source:** Jira REST API
+- **Generated tests:** pytest unit tests
+- **Architecture:** multi-agent system with large language models
 
 ## Research and Evaluation
 
-The project will investigate the following evaluation dimensions:
-
-- Accuracy and completeness of generated test cases.
-- Traceability between acceptance criteria and generated tests.
-- Executable test-script success rate.
-- Comparison between single-agent and multi-agent approaches.
-- Accuracy of failure classification and locator repair.
-- Test recovery rate after UI changes.
-- Limitations, reliability, and reproducibility of LLM-generated artifacts.
-
-Evaluation methods and baselines will be defined during the research process.
+- Completeness of the generated tests and their traceability to the acceptance criteria.
+- Share of stories verified, with and without healing.
+- Accuracy of the failure classification.
+- Success rate of heals, and the number of heals needed.
+- Comparison between single-model and multi-model generation.
+- Limitations, reliability and reproducibility of the generated outputs.
 
 ## Literature Review
 
@@ -102,7 +89,7 @@ The research draws on existing work in:
 - Functional and non-functional requirements classification.
 - LLM-based test case and test script generation.
 - Multi-agent LLM orchestration for software engineering.
-- Self-healing locators and automated web test repair.
+- Self-healing tests and automated program repair.
 
 Relevant papers, implementation notes, and experimental findings will be documented throughout the project.
 

@@ -19,7 +19,7 @@ from backend.models import ARTIFACTS, CONFIG, FEEDBACK, RUNS, STORIES, USERS, ut
 from backend.schemas import Config, RunResult, Story
 from backend.security import TokenCipher
 
-DEFAULT_CONFIG = Config(threshold=0.7, pass_runs=3, max_reruns=2, max_heals_default=3)
+DEFAULT_CONFIG = Config(threshold=0.8, pass_runs=3, max_reruns=3, max_heals_default=3)
 
 Document = dict[str, Any]
 
