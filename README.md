@@ -29,7 +29,7 @@ The system takes a Jira user story with acceptance criteria and generates the co
 | Folder | Contents |
 | :--- | :--- |
 | `backend/` | The API, the database code and the Designer (see below) |
-| `frontend/` | The Streamlit app. It reaches Jira, the database and Model B only through the backend |
+| `frontend/` | The React app (Vite, Tailwind CSS). It reaches Jira, the database and Model B only through the backend |
 | `ai_models/` | Model B: its prompts and its server ([how to run it](ai_models/README.md)) |
 | `datasets/` | `scenarios/`: the 18 test scenarios used to check the pipeline |
 | `tests/` | Tests of the backend and the Designer |
@@ -56,12 +56,12 @@ The generators, Reviewer, Sandbox and Triage are passed to the Designer as param
 
 ## Human Approval
 
-An administrator chooses the human experts with `PUT /users/{user_id}/role` (see http://localhost:8000/docs). The **Runs** section of a story shows its history and evidence. An expert can approve a run, reject it with feedback, or take over an escalated one. Details: [design](docs/design/human-approval-and-traceability.md).
+An administrator (`ADMIN_EMAIL`) chooses the human experts under **Settings**. The **Runs** section of a story shows its history and evidence. An expert can approve a run, reject it with feedback, or take over an escalated one. Details: [design](docs/design/human-approval-and-traceability.md).
 
 To report outcomes in Jira, add the `write:jira-work` permission in the Atlassian developer console, set `JIRA_COMMENTS=true` and sign in again. The links open only where the front end can be reached, so set `FRONTEND_URL` to its public address.
 
 ```
-browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB
+browser -> frontend (React) -> backend (FastAPI) -> MongoDB
                                         |-> Jira
                                         |-> Model B server (GPU)
 ```
@@ -72,14 +72,18 @@ browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB
 pip install -r requirements.txt
 cp .env.example .env               # then fill in the values
 uvicorn backend.main:app --reload  # needs a running MongoDB
-streamlit run frontend/app.py      # in a second terminal
+
+# in a second terminal (needs Node.js 22.12 or newer)
+cd frontend
+npm install
+npm run dev
 ```
 
-Open http://localhost:8501 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
+Open http://localhost:5173 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
 
 ### On Vercel
 
-`vercel.json` deploys the backend and the Streamlit app (`Dockerfile.frontend`) on one address, so they share the sign-in cookie. Listed API paths such as `/stories` go to the backend and everything else goes to the app. A new top-level API path must be added to `vercel.json`. `FRONTEND_URL` and `BACKEND_URL` are not needed there; if they are set, they must be the site's own address.
+`vercel.json` deploys the backend and the React app on one address, so they share the sign-in cookie. Listed API paths such as `/stories` go to the backend and everything else goes to the app. A new top-level API path must be added to `vercel.json` and `frontend/vite.config.js`. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
 Run the tests (no MongoDB or API keys needed):
 
@@ -92,6 +96,7 @@ GitHub Actions runs the same tests on every push.
 ## Technology Stack
 
 - **Backend:** Python, FastAPI, Pydantic
+- **Front end:** React, Vite, Tailwind CSS
 - **Database:** MongoDB
 - **Requirements source:** Jira REST API
 - **Generated tests:** pytest unit tests

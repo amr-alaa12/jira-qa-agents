@@ -60,8 +60,8 @@ class Settings:
 
     token_encryption_key: str = ""
 
-    # The Streamlit app: the login may send the browser back here.
-    frontend_url: str = "http://localhost:8501"
+    # The React app: the login may send the browser back here.
+    frontend_url: str = "http://localhost:5173"
 
     # Jira custom field with the acceptance criteria, e.g. customfield_10050.
     # Empty: they are read from the description.

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import computed_field
 from pymongo.database import Database
 
 from backend.api.stories import SiteQuery, StoryRepoDep, my_story
@@ -29,6 +30,17 @@ from backend.settings import ConfigurationError
 router = APIRouter(prefix="/stories/{key}/drafts", tags=["drafts"])
 
 
+class DraftAnswer(Draft):
+    @computed_field(description="False if the file may have been cut off.")
+    @property
+    def is_valid_python(self) -> bool:
+        try:
+            compile(self.content, "draft", "exec")
+        except (SyntaxError, ValueError):
+            return False
+        return True
+
+
 def get_generator(settings: SettingsDep) -> Generator:
     generator = model_b_generator(settings)
     if generator is None:
@@ -43,7 +55,7 @@ def get_draft_repository(db: Annotated[Database, Depends(get_database)]) -> Draf
 DraftRepoDep = Annotated[DraftRepository, Depends(get_draft_repository)]
 
 
-@router.get("", response_model=list[Draft], summary="Drafts of a story, newest first")
+@router.get("", response_model=list[DraftAnswer], summary="Drafts of a story, newest first")
 def list_drafts(
     key: str,
     user: CurrentUser,
@@ -57,7 +69,7 @@ def list_drafts(
 
 @router.post(
     "",
-    response_model=Draft,
+    response_model=DraftAnswer,
     status_code=status.HTTP_201_CREATED,
     summary="Write or fix the code or tests with Model B",
 )

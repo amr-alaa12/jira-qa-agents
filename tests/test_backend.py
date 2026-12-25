@@ -744,7 +744,7 @@ def test_profile_without_account_id_is_reported(client, atlassian):
 def test_the_front_end_address_defaults_to_the_vercel_site(monkeypatch):
     monkeypatch.setenv("FRONTEND_URL", "")
     monkeypatch.delenv("VERCEL_PROJECT_PRODUCTION_URL", raising=False)
-    assert Settings.from_env().frontend_url == "http://localhost:8501"
+    assert Settings.from_env().frontend_url == "http://localhost:5173"
     monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "our-site.vercel.app")
     assert Settings.from_env().frontend_url == "https://our-site.vercel.app"
     monkeypatch.setenv("FRONTEND_URL", "https://app.example.com/")
