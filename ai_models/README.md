@@ -24,7 +24,7 @@ MODEL_B_API_KEY=<a long random key> uvicorn ai_models.server:app --port 8100
 
 It needs an NVIDIA card with about 4 GB. `MODEL_B_ALLOW_CPU=1` runs it without one, but one file can take longer than the backend waits (280 seconds).
 
-**On Colab:** upload [`Run_Model_B.ipynb`](Run_Model_B.ipynb), choose a T4 GPU and run the cells in order. It copies the weights from your Drive, starts and tests the server, and prints the two `MODEL_B_` lines for `.env`. Keep the key secret, because anyone with it and the address can use the server.
+**On Colab:** upload [`Run_Model_B.ipynb`](Run_Model_B.ipynb), choose a T4 GPU and run the cells in order. It copies the weights from your Drive, starts and tests the server, and prints `MODEL_B_URL` and `MODEL_B_API_KEY`. Its last step explains how to add them to the Vercel site or to `.env`. Keep the key secret, because anyone with it and the address can use the server.
 
 ## Quality
 
