@@ -14,7 +14,7 @@ requests
 python-dotenv
 pandas
 openpyxl
-streamlit>=1.42
+streamlit>=1.42  # only prototype/jira/fetch.py
 
 # Classifier / generator (merged from generator/requirements.txt)
 scikit-learn

@@ -6,39 +6,38 @@
       "entrypoint": "backend.main:app",
       "functions": {
         "backend/main.py": {
-          "excludeFiles": "{frontend/**,prototype/**,datasets/**,ai_models/models/**,research/**,sandbox/**,scripts/**,tests/**,**/test_*.py,**/*.pkl,**/*.csv,**/*.xlsx}"
+          "excludeFiles": "{frontend/**,prototype/data/**,prototype/examples/**,prototype/jira/**,prototype/generator/tests/**,datasets/**,ai_models/models/**,research/**,sandbox/**,scripts/**,tests/**,**/*.pkl,**/*.csv,**/*.xlsx}"
         }
       }
     },
     "frontend": {
-      "root": ".",
-      "runtime": "container",
-      "entrypoint": "Dockerfile.frontend"
+      "root": "frontend/",
+      "framework": "vite"
     }
   },
   "rewrites": [
     {
-      "source": "/(auth|users|config|stories|runs|health|docs|redoc)",
+      "source": "/",
       "destination": {
-        "service": "backend"
+        "service": "frontend"
       }
     },
     {
-      "source": "/(auth|users|config|stories|runs|health|docs|redoc)/(.*)",
+      "source": "/assets/(.*)",
       "destination": {
-        "service": "backend"
+        "service": "frontend"
       }
     },
     {
-      "source": "/openapi.json",
+      "source": "/favicon.svg",
       "destination": {
-        "service": "backend"
+        "service": "frontend"
       }
     },
     {
       "source": "/(.*)",
       "destination": {
-        "service": "frontend"
+        "service": "backend"
       }
     }
   ]

@@ -152,12 +152,14 @@ class OpenAICompatibleProvider(BaseProvider):
         cost_per_1m_out: float = 0.0,
         system_prompt: str = "",
         timeout_seconds: float = 60,
+        api_key: str = "",
     ):
         self.name = model_id
         self.model_id = model_id
         self.base_url = base_url.rstrip("/")
         self.system_prompt = system_prompt
         self.timeout_seconds = timeout_seconds
+        self.api_key = api_key  # empty: read from the environment
         self.api_key_env = api_key_env
         self.cost_per_1m_in = cost_per_1m_in
         self.cost_per_1m_out = cost_per_1m_out
@@ -165,7 +167,7 @@ class OpenAICompatibleProvider(BaseProvider):
     def call(self, request: ModelRequest) -> ModelResponse:
         import urllib.request
 
-        api_key = os.getenv(self.api_key_env)
+        api_key = self.api_key or os.getenv(self.api_key_env)
         if not api_key:
             raise RuntimeError(f"Missing environment variable: {self.api_key_env}")
 
@@ -284,7 +286,7 @@ class ModelGateway:
         ) from last_exc
 
 
-def model_b_provider(server_url: str) -> OpenAICompatibleProvider:
+def model_b_provider(server_url: str, api_key: str = "") -> OpenAICompatibleProvider:
     """Our trained Model B, served by ``ai_models/server.py``."""
     from ai_models.prompts import SYSTEM_GEN
 
@@ -292,6 +294,7 @@ def model_b_provider(server_url: str) -> OpenAICompatibleProvider:
         model_id="model_b",
         base_url=f"{server_url.rstrip('/')}/v1",
         api_key_env="MODEL_B_API_KEY",
+        api_key=api_key,
         system_prompt=SYSTEM_GEN,
         timeout_seconds=280,  # below Vercel's 300 s limit for one request
     )

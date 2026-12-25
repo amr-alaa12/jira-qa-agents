@@ -152,7 +152,7 @@ def test_missing_parts_are_named(api, db):
     api.parts(sandbox=None, triage=None)
     response = api.start()
     assert response.status_code == 503
-    assert response.json()["detail"].endswith("Not connected: the Sandbox, Triage.")
+    assert response.json()["detail"].endswith("Not connected: Sandbox, Triage (Model D).")
     assert StoryRunRepository(db).list("KAN-1") == []
 
 

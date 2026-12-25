@@ -29,7 +29,7 @@ The system takes a Jira user story with acceptance criteria and generates the co
 | Folder | Contents |
 | :--- | :--- |
 | `backend/` | The API, the database code and the Designer (see below) |
-| `frontend/` | The Streamlit app. It reaches Jira, the database and Model B only through the backend |
+| `frontend/` | The React app (Vite, Tailwind CSS). It reaches Jira, the database and Model B only through the backend |
 | `ai_models/` | Model B: its prompts and its server ([how to run it](ai_models/README.md)) |
 | `datasets/` | `scenarios/`: the 18 test scenarios used to check the pipeline |
 | `tests/` | Tests of the backend and the Designer |
@@ -56,12 +56,12 @@ The generators, Reviewer, Sandbox and Triage are passed to the Designer as param
 
 ## Human Approval
 
-An administrator chooses the human experts with `PUT /users/{user_id}/role` (see http://localhost:8000/docs). The **Runs** section of a story shows its history and evidence. An expert can approve a run, reject it with feedback, or take over an escalated one. Details: [design](docs/design/human-approval-and-traceability.md).
+An administrator (`ADMIN_EMAIL`) chooses the human experts under **Settings**. The **Runs** section of a story shows its history and evidence. An expert can approve a run, reject it with feedback, or take over an escalated one. Details: [design](docs/design/human-approval-and-traceability.md).
 
 To report outcomes in Jira, add the `write:jira-work` permission in the Atlassian developer console, set `JIRA_COMMENTS=true` and sign in again. The links open only where the front end can be reached, so set `FRONTEND_URL` to its public address.
 
 ```
-browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB
+browser -> frontend (React) -> backend (FastAPI) -> MongoDB
                                         |-> Jira
                                         |-> Model B server (GPU)
 ```
@@ -72,14 +72,30 @@ browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB
 pip install -r requirements.txt
 cp .env.example .env               # then fill in the values
 uvicorn backend.main:app --reload  # needs a running MongoDB
-streamlit run frontend/app.py      # in a second terminal
+
+# in a second terminal (needs Node.js 22.12 or newer)
+cd frontend
+npm install
+npm run dev
 ```
 
-Open http://localhost:8501 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
+Open http://localhost:5173 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
 
 ### On Vercel
 
-`vercel.json` deploys the backend and the Streamlit app (`Dockerfile.frontend`) on one address, so they share the sign-in cookie. Listed API paths such as `/stories` go to the backend and everything else goes to the app. A new top-level API path must be added to `vercel.json`. `FRONTEND_URL` and `BACKEND_URL` are not needed there; if they are set, they must be the site's own address.
+`vercel.json` deploys the backend and the React app on one address, so they share the sign-in cookie. The app's own files go to the browser and every other path goes to the backend, so new API paths need no change here.
+
+To put a new feature on the site:
+
+1. **API:** add a file in `backend/api/` and include its router in `backend/main.py`.
+2. **Screen:** add the call to `frontend/src/api.js` and the component in `frontend/src/`.
+3. **Pipeline part** (Reviewer, Sandbox, Triage): return it from `get_parts` in `backend/pipeline.py`. **Settings > Connections** then shows it as connected, and runs can start when none is missing.
+4. **Python package:** add it to `pyproject.toml` (Vercel) and `requirements.txt` (tests).
+5. **Secret:** add it in Vercel under **Settings > Environment Variables** and redeploy.
+
+Each push to `main` updates the site. Each push to another branch gets a preview address, which shows the screens but has no database or sign-in. `tests/test_vercel.py` fails if a file that the backend needs would be left out.
+
+**Model B:** start it on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
 Run the tests (no MongoDB or API keys needed):
 
@@ -92,6 +108,7 @@ GitHub Actions runs the same tests on every push.
 ## Technology Stack
 
 - **Backend:** Python, FastAPI, Pydantic
+- **Front end:** React, Vite, Tailwind CSS
 - **Database:** MongoDB
 - **Requirements source:** Jira REST API
 - **Generated tests:** pytest unit tests
