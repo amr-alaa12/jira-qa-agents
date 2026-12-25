@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from backend.schemas import DEFAULT_MODELS
+
+
 import pytest
 
 from backend.auth import (
@@ -580,6 +583,7 @@ def test_admin_updates_config(client, admin_token):
     assert client.get("/config", headers=auth_header(admin_token)).json() == {
         **VALID_CONFIG,
         "heal_rules": HealRules().model_dump(),
+        "models": DEFAULT_MODELS,
     }
 
 

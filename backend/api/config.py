@@ -28,6 +28,10 @@ class ConfigUpdate(BaseModel):
     max_reruns: int = Field(None, ge=1, description="Re-runs allowed for environment errors.")
     max_heals_default: int = Field(None, ge=1, description="Heal limit without story points.")
     heal_rules: HealRules = Field(None, description="Heal limit from the size and priority.")
+    models: dict[str, str] = Field(
+        None,
+        description="Optional role-to-model assignment (model_a, model_b, reviewer, triage).",
+    )
 
 
 def get_config_repository(

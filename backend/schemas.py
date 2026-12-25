@@ -197,6 +197,12 @@ class HealRules(BaseModel):
         if len({cap.priority for cap in caps}) != len(caps):
             raise ValueError("Each priority can have only one cap.")
         return caps
+DEFAULT_MODELS: dict[str, str] = {
+    "model_a": "Qwen2.5-Coder-7B-Instruct",
+    "model_b": "granite-4.2-3b",
+    "reviewer": "Phi-4-mini-instruct",
+    "triage": "ModernBERT-base",
+}
 
 
 class Config(BaseModel):
@@ -207,6 +213,8 @@ class Config(BaseModel):
     max_reruns: int
     max_heals_default: int
     heal_rules: HealRules = Field(default_factory=HealRules)
+    models: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_MODELS))
+
 
 
 class EvidenceReport(BaseModel):

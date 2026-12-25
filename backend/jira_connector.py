@@ -36,9 +36,12 @@ def fetch_stories(
             return fetch_stories(project_key, access_token, cloud_id, client)
 
     ac_field = get_settings().jira_ac_field
+    sp_field = get_settings().jira_story_points_field
     fields = ["summary", "description", "priority", "status"]
     if _CUSTOM_FIELD.fullmatch(ac_field):
         fields.append(ac_field)
+    if _CUSTOM_FIELD.fullmatch(sp_field):
+        fields.append(sp_field)
     body: dict[str, Any] = {
         "jql": f'project = "{project_key}" ORDER BY created DESC',
         "fields": fields,
@@ -47,10 +50,11 @@ def fetch_stories(
     stories: list[Story] = []
     while True:
         page = _search(http, cloud_id, access_token, body)
-        stories += [_to_story(issue, ac_field) for issue in page.get("issues", [])]
+        stories += [_to_story(issue, ac_field, sp_field) for issue in page.get("issues", [])]
         if not page.get("nextPageToken"):
             return stories
         body["nextPageToken"] = page["nextPageToken"]
+
 
 
 def _search(
@@ -73,19 +77,23 @@ def _search(
     return response.json()
 
 
-def _to_story(issue: dict[str, Any], ac_field: str) -> Story:
+def _to_story(issue: dict[str, Any], ac_field: str, sp_field: str = "") -> Story:
     fields = issue.get("fields") or {}
     description, criteria = split_criteria(fields.get("description"))
     if raw := fields.get(ac_field):
         criteria = _clean_lines(adf_to_text(raw)) or criteria
+    raw_sp = fields.get(sp_field) if sp_field else None
+    story_points = float(raw_sp) if isinstance(raw_sp, (int, float)) else None
     return Story(
         key=issue["key"],
         title=fields.get("summary") or "",
         description=description,
         acceptance_criteria=criteria,
         priority=(fields.get("priority") or {}).get("name"),
+        story_points=story_points,
         status=(fields.get("status") or {}).get("name"),
     )
+
 
 
 def adf_to_text(value: Any) -> str:

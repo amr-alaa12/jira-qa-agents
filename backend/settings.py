@@ -66,6 +66,7 @@ class Settings:
     # Jira custom field with the acceptance criteria, e.g. customfield_10050.
     # Empty: they are read from the description.
     jira_ac_field: str = ""
+    jira_story_points_field: str = ""
 
     # The Model B server (ai_models/server.py). An address saved in the app's
     # Settings comes first (see pipeline.py).
@@ -99,6 +100,7 @@ class Settings:
             token_encryption_key=env.get("TOKEN_ENCRYPTION_KEY", ""),
             frontend_url=(env.get("FRONTEND_URL", "").strip() or _default_frontend_url()).rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
+            jira_story_points_field=env.get("JIRA_STORY_POINTS_FIELD", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
             model_b_api_key=env.get("MODEL_B_API_KEY", "").strip(),
             jira_comments=jira_comments,
