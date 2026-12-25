@@ -1,3 +1,7 @@
+import json
+import sys
+from pathlib import Path
+
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -5,18 +9,31 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.metrics import accuracy_score
 import joblib
-from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from prototype.model.predict import MODEL_PATH as EXPORT_PATH, predict_category
 
 MODEL_PATH = Path(__file__).resolve().parent / 'model.pkl'
 DATA_PATH = Path(__file__).resolve().parent.parent / 'data' / 'requirements.csv'
 
-def predict_category(sentence):
-    """Loads the saved model and predicts the category of a given sentence."""
-    saved_model = joblib.load(MODEL_PATH)
-    category = saved_model.predict([sentence])[0]
-    probs = saved_model.predict_proba([sentence])[0]
-    confidence = max(probs)
-    return category, round(confidence, 2)
+def export_model(model_pipeline):
+    """Saves the trained model as plain numbers for predict.py."""
+    vectorizer = model_pipeline.named_steps['vectorizer']
+    classifier = model_pipeline.named_steps['classifier']
+    words = {
+        word: {
+            'idf': float(vectorizer.idf_[column]),
+            'coefficients': classifier.coef_[:, column].tolist(),
+        }
+        for word, column in sorted(vectorizer.vocabulary_.items())
+    }
+    model = {
+        'categories': classifier.classes_.tolist(),
+        'intercepts': classifier.intercept_.tolist(),
+        'words': words,
+    }
+    EXPORT_PATH.write_text(json.dumps(model), encoding='utf-8')
 
 def train_model():
     """Reads the dataset, trains the model, evaluates it, and saves it."""
@@ -46,6 +63,7 @@ def train_model():
 
     # 6. Save the model
     joblib.dump(model_pipeline, MODEL_PATH)
+    export_model(model_pipeline)
     print(f"Model saved to {MODEL_PATH}\n")
 
 # This block ensures training ONLY happens when you run the file directly

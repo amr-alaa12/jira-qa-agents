@@ -20,7 +20,7 @@ A human expert can judge every finished run, and anyone who can see the story in
 
 - Every run needs a Reviewer, a Sandbox and a Triage. They are teammates' parts and do not exist yet, so real runs cannot start until they are connected in one new file, `backend/pipeline.py`. Tests use fakes.
 - Writing to Jira needs the `write:jira-work` permission in our settings **and** in the Atlassian developer console. Everyone must sign in again afterwards. Asking for a permission that the console does not have breaks sign-in, so comments are off until `JIRA_COMMENTS=true` is set.
-- A link in Jira opens for other people only when the front end is deployed. With `FRONTEND_URL=http://localhost:8501` it opens only on a computer that runs the app.
+- A link in Jira opens for other people only when the front end is deployed. With `FRONTEND_URL=http://localhost:5173` it opens only on a computer that runs the app.
 
 ## Data
 
@@ -69,7 +69,7 @@ A story or run that the user cannot see is always 404.
 
 **Settings (FR38).** The size steps, the heals for larger stories and the priority caps move from constants into `Config`, with the current values as defaults. Steps must rise and every heal count must be at least 1. Settings left out of `PUT /config` keep their saved value. Only admins can change them.
 
-## Screens (Streamlit)
+## Screens (React)
 
 - **Runs** section on a story: start a run, the history, and the details of the selected run (status, attempts, evidence, files).
 - **Review** section in those details: Approve and Reject, or Take over. Shown only to experts and admins.

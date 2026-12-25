@@ -36,7 +36,7 @@ from backend.domain import (
     User,
 )
 from backend.jira_comments import OUTCOMES, CommentPoster, JiraCommenter, post_comment
-from backend.pipeline import Parts, PartsMissingError, build_designer, get_parts
+from backend.pipeline import PartsDep, PartsMissingError, build_designer
 from backend.repositories import ArtifactRepository, NotFoundError
 from backend.schemas import Person, StoryRun, Track
 from backend.story_runs import (
@@ -51,7 +51,6 @@ story_router = APIRouter(prefix="/stories/{key}/runs", tags=["runs"])
 router = APIRouter(prefix="/runs/{run_id}", tags=["runs"])
 
 DatabaseDep = Annotated[Database, Depends(get_database)]
-PartsDep = Annotated[Parts, Depends(get_parts)]
 
 
 def get_run_repository(db: DatabaseDep) -> StoryRunRepository:

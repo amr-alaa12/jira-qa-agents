@@ -10,9 +10,9 @@ from fastapi.responses import JSONResponse
 from pymongo.errors import PyMongoError
 
 from backend import auth
-from backend.api import config, drafts, runs, stories
+from backend.api import config, connections, drafts, runs, stories, written_cases
 from backend.db import init_db
-from backend.settings import ConfigurationError, get_settings
+from backend.settings import ConfigurationError
 
 
 @asynccontextmanager
@@ -21,8 +21,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         init_db()
     except PyMongoError as exc:
         raise ConfigurationError(
-            f"Cannot reach MongoDB at {get_settings().mongodb_uri}. "
-            "Start MongoDB (or fix MONGODB_URI in .env)."
+            "Cannot reach MongoDB. Start it, or fix MONGODB_URI. On Atlas, also check that "
+            "Network Access allows this server."
         ) from exc
     yield
 
@@ -37,8 +37,10 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(auth.users_router)
     app.include_router(config.router)
+    app.include_router(connections.router)
     app.include_router(stories.router)
     app.include_router(drafts.router)
+    app.include_router(written_cases.router)
     app.include_router(runs.story_router)
     app.include_router(runs.router)
 

@@ -170,3 +170,6 @@ Thumbs.db
 
 # Backend runtime data (artifacts, run logs)
 storage/
+
+# Front end
+node_modules/
