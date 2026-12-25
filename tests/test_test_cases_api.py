@@ -8,6 +8,7 @@ from pathlib import Path
 
 import joblib
 import pytest
+from sklearn.exceptions import InconsistentVersionWarning
 
 from backend.api.stories import get_story_fetcher
 from backend.main import app
@@ -50,8 +51,11 @@ def test_only_my_own_stories(client, synced):
 
 def test_the_exported_model_predicts_like_the_trained_one():
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # saved by another scikit-learn version
-        trained = joblib.load(PROTOTYPE / "model" / "model.pkl")
+        warnings.simplefilter("error", InconsistentVersionWarning)
+        try:
+            trained = joblib.load(PROTOTYPE / "model" / "model.pkl")
+        except InconsistentVersionWarning:  # for example, on Python 3.10
+            pytest.skip("model.pkl was saved by another scikit-learn version")
     with (PROTOTYPE / "data" / "requirements.csv").open(encoding="utf-8") as file:
         texts = [row["text"] for row in csv.DictReader(file)] + ["", "zzz unknown"]
     for text, name, odds in zip(texts, trained.predict(texts), trained.predict_proba(texts)):
