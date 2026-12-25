@@ -1,8 +1,45 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "backend/main.py": {
-      "excludeFiles": "{frontend/**,prototype/**,datasets/**,ai_models/models/**,research/**,sandbox/**,scripts/**,tests/**,**/test_*.py,**/*.pkl,**/*.csv,**/*.xlsx}"
+  "services": {
+    "backend": {
+      "root": ".",
+      "entrypoint": "backend.main:app",
+      "functions": {
+        "backend/main.py": {
+          "excludeFiles": "{frontend/**,prototype/**,datasets/**,ai_models/models/**,research/**,sandbox/**,scripts/**,tests/**,**/test_*.py,**/*.pkl,**/*.csv,**/*.xlsx}"
+        }
+      }
+    },
+    "frontend": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "Dockerfile.frontend"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/(auth|users|config|stories|runs|health|docs|redoc)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/(auth|users|config|stories|runs|health|docs|redoc)/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/openapi.json",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    }
+  ]
 }

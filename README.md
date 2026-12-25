@@ -77,6 +77,10 @@ streamlit run frontend/app.py      # in a second terminal
 
 Open http://localhost:8501 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
 
+### On Vercel
+
+`vercel.json` deploys the backend and the Streamlit app (`Dockerfile.frontend`) on one address, so they share the sign-in cookie. Listed API paths such as `/stories` go to the backend and everything else goes to the app. A new top-level API path must be added to `vercel.json`. `FRONTEND_URL` and `BACKEND_URL` are not needed there; if they are set, they must be the site's own address.
+
 Run the tests (no MongoDB or API keys needed):
 
 ```bash

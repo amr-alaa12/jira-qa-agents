@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -28,7 +30,7 @@ from backend.repositories import (
     UserRepository,
 )
 from backend.schemas import Config, Failure, HealRules, RunResult, Story
-from backend.settings import parse_site_list
+from backend.settings import ROOT_DIR, Settings, parse_site_list
 from tests.conftest import (
     OTHER_SITE_ID,
     SITE_ID,
@@ -734,3 +736,33 @@ def test_profile_without_account_id_is_reported(client, atlassian):
     )
     assert response.status_code == 502
     assert "read:me" in response.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# Deployment: the API and the app share one address on Vercel
+# --------------------------------------------------------------------------- #
+def test_the_front_end_address_defaults_to_the_vercel_site(monkeypatch):
+    monkeypatch.setenv("FRONTEND_URL", "")
+    monkeypatch.delenv("VERCEL_PROJECT_PRODUCTION_URL", raising=False)
+    assert Settings.from_env().frontend_url == "http://localhost:8501"
+    monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "our-site.vercel.app")
+    assert Settings.from_env().frontend_url == "https://our-site.vercel.app"
+    monkeypatch.setenv("FRONTEND_URL", "https://app.example.com/")
+    assert Settings.from_env().frontend_url == "https://app.example.com"
+
+
+def test_vercel_sends_every_api_path_to_the_backend(client):
+    rules = json.loads((ROOT_DIR / "vercel.json").read_text(encoding="utf-8"))["rewrites"]
+
+    def service(path):
+        return next(
+            rule["destination"]["service"]
+            for rule in rules
+            if re.fullmatch(rule["source"], path)
+        )
+
+    paths = client.get("/openapi.json").json()["paths"]
+    for path in (*paths, "/docs", "/openapi.json"):
+        assert service(path) == "backend", path
+    for path in ("/", "/_stcore/stream", "/static/app.js", "/media/file.py"):
+        assert service(path) == "frontend", path

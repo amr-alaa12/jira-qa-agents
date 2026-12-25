@@ -96,7 +96,7 @@ class Settings:
                 env.get("JWT_EXPIRE_MINUTES", defaults.jwt_expire_minutes)
             ),
             token_encryption_key=env.get("TOKEN_ENCRYPTION_KEY", ""),
-            frontend_url=env.get("FRONTEND_URL", defaults.frontend_url).strip().rstrip("/"),
+            frontend_url=(env.get("FRONTEND_URL", "").strip() or _default_frontend_url()).rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
             jira_comments=jira_comments,
@@ -104,6 +104,12 @@ class Settings:
             if jira_comments
             else ATLASSIAN_SCOPES,
         )
+
+
+def _default_frontend_url() -> str:
+    """On Vercel, the app and this API share one address (see vercel.json)."""
+    host = os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
+    return f"https://{host}" if host else Settings.frontend_url
 
 
 @lru_cache
