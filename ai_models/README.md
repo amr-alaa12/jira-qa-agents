@@ -7,6 +7,7 @@ Model B writes and fixes `solution.py` and `test_solution.py`. It is IBM Granite
 | `prompts.py` | The exact prompts used in training. The backend uses them too |
 | `model_b.py` | Loads and runs the model |
 | `server.py` | The HTTP server |
+| `Run_Model_B.ipynb` | Runs the server on Colab |
 | `models/model_b/` | The trained files. Not in git: they are too large for GitHub |
 
 ## Run it
@@ -23,7 +24,7 @@ MODEL_B_API_KEY=<a long random key> uvicorn ai_models.server:app --port 8100
 
 It needs an NVIDIA card with about 4 GB. `MODEL_B_ALLOW_CPU=1` runs it without one, but one file can take longer than the backend waits (280 seconds).
 
-**On Colab:** choose a T4 GPU, clone the project and run the same steps. The backend needs an address it can reach, so open a tunnel to port 8100 and use its HTTPS address as `MODEL_B_URL`. Keep the key secret, because anyone with both can use the server.
+**On Colab:** upload [`Run_Model_B.ipynb`](Run_Model_B.ipynb), choose a T4 GPU and run the cells in order. It copies the weights from your Drive, starts and tests the server, and prints the two `MODEL_B_` lines for `.env`. Keep the key secret, because anyone with it and the address can use the server.
 
 ## Quality
 
