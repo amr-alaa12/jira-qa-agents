@@ -83,7 +83,19 @@ Open http://localhost:5173 (not 127.0.0.1: the front end and the backend share t
 
 ### On Vercel
 
-`vercel.json` deploys the backend and the React app on one address, so they share the sign-in cookie. Listed API paths such as `/stories` go to the backend and everything else goes to the app. A new top-level API path must be added to `vercel.json` and `frontend/vite.config.js`. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
+`vercel.json` deploys the backend and the React app on one address, so they share the sign-in cookie. The app's own files go to the browser and every other path goes to the backend, so new API paths need no change here.
+
+To put a new feature on the site:
+
+1. **API:** add a file in `backend/api/` and include its router in `backend/main.py`.
+2. **Screen:** add the call to `frontend/src/api.js` and the component in `frontend/src/`.
+3. **Pipeline part** (Reviewer, Sandbox, Triage): return it from `get_parts` in `backend/pipeline.py`. **Settings > Connections** then shows it as connected, and runs can start when none is missing.
+4. **Python package:** add it to `pyproject.toml` (Vercel) and `requirements.txt` (tests).
+5. **Secret:** add it in Vercel under **Settings > Environment Variables** and redeploy.
+
+Each push to `main` updates the site. Each push to another branch gets a preview address, which shows the screens but has no database or sign-in. `tests/test_vercel.py` fails if a file that the backend needs would be left out.
+
+**Model B:** start it on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
 Run the tests (no MongoDB or API keys needed):
 

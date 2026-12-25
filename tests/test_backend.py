@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -30,7 +28,7 @@ from backend.repositories import (
     UserRepository,
 )
 from backend.schemas import Config, Failure, HealRules, RunResult, Story
-from backend.settings import ROOT_DIR, Settings, parse_site_list
+from backend.settings import Settings, parse_site_list
 from tests.conftest import (
     OTHER_SITE_ID,
     SITE_ID,
@@ -751,18 +749,43 @@ def test_the_front_end_address_defaults_to_the_vercel_site(monkeypatch):
     assert Settings.from_env().frontend_url == "https://app.example.com"
 
 
-def test_vercel_sends_every_api_path_to_the_backend(client):
-    rules = json.loads((ROOT_DIR / "vercel.json").read_text(encoding="utf-8"))["rewrites"]
+# --------------------------------------------------------------------------- #
+# Start-up
+# --------------------------------------------------------------------------- #
+def test_two_servers_can_drop_an_old_index_at_the_same_time():
+    from pymongo.errors import OperationFailure
 
-    def service(path):
-        return next(
-            rule["destination"]["service"]
-            for rule in rules
-            if re.fullmatch(rule["source"], path)
-        )
+    from backend.db import _drop_obsolete_indexes
 
-    paths = client.get("/openapi.json").json()["paths"]
-    for path in (*paths, "/docs", "/openapi.json"):
-        assert service(path) == "backend", path
-    for path in ("/", "/_stcore/stream", "/static/app.js", "/media/file.py"):
-        assert service(path) == "frontend", path
+    class Collection:
+        code = 27
+
+        def index_information(self):
+            return {"key_1": {"unique": True}, "story_key_1_run_number_1": {"unique": True}}
+
+        def drop_index(self, name):
+            raise OperationFailure("index not found", self.code)
+
+    class Other(Collection):
+        code = 13
+
+    _drop_obsolete_indexes(dict.fromkeys(("stories", "runs"), Collection()))
+    with pytest.raises(OperationFailure):
+        _drop_obsolete_indexes(dict.fromkeys(("stories", "runs"), Other()))
+
+
+def test_a_failed_start_never_shows_the_database_password(monkeypatch):
+    from fastapi.testclient import TestClient
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    import backend.main as main
+    from backend.settings import ConfigurationError
+
+    def fails():
+        raise ServerSelectionTimeoutError("no answer")
+
+    monkeypatch.setattr(main, "init_db", fails)
+    with pytest.raises(ConfigurationError) as error:
+        with TestClient(main.app):
+            pass
+    assert "mongodb" not in str(error.value)

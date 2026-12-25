@@ -6,14 +6,19 @@ protocols that each part must follow are in ``designer.py``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Annotated
 
+from fastapi import Depends
 from pymongo.database import Database
 
 from backend.auth import SettingsDep
+from backend.db import get_database
 from backend.designer import Designer, Generator, Reviewer, Sandbox, Triage
 from backend.model_b_generator import ModelBGenerator
 from backend.model_gateway import ModelGateway, model_b_provider
+from backend.repositories import ModelBConnectionRepository
+from backend.security import FernetTokenCipher
 from backend.settings import Settings
 
 
@@ -32,15 +37,36 @@ class PartsMissingError(RuntimeError):
     """A run cannot start, because a part of the pipeline is not connected."""
 
 
+def get_model_b_connection(
+    settings: SettingsDep, db: Annotated[Database, Depends(get_database)]
+) -> ModelBConnectionRepository:
+    return ModelBConnectionRepository(db, FernetTokenCipher(settings.token_encryption_key))
+
+
+ModelBConnectionDep = Annotated[ModelBConnectionRepository, Depends(get_model_b_connection)]
+
+
+def connected_settings(settings: SettingsDep, saved: ModelBConnectionDep) -> Settings:
+    """The settings, with Model B's address from the app if one was saved there."""
+    connection = saved.get()
+    if connection is None:
+        return settings
+    url, api_key = connection
+    return replace(settings, model_b_url=url, model_b_api_key=api_key)
+
+
+ConnectedSettings = Annotated[Settings, Depends(connected_settings)]
+
+
 def model_b_generator(settings: Settings) -> Generator | None:
     if not settings.model_b_url:
         return None
     gateway = ModelGateway()
-    gateway.register("B", model_b_provider(settings.model_b_url))
+    gateway.register("B", model_b_provider(settings.model_b_url, settings.model_b_api_key))
     return ModelBGenerator(gateway)
 
 
-def get_parts(settings: SettingsDep) -> Parts:
+def get_parts(settings: ConnectedSettings) -> Parts:
     generator = model_b_generator(settings)
     return Parts(
         test_generator=generator,
@@ -51,15 +77,21 @@ def get_parts(settings: SettingsDep) -> Parts:
     )
 
 
-def build_designer(db: Database, parts: Parts) -> Designer:
-    names = {
-        "a test generator (is MODEL_B_URL set?)": parts.test_generator,
-        "a code generator (is MODEL_B_URL set?)": parts.code_generator,
-        "the Reviewer": parts.reviewer,
-        "the Sandbox": parts.sandbox,
-        "Triage": parts.triage,
+PartsDep = Annotated[Parts, Depends(get_parts)]
+
+
+def part_names(parts: Parts) -> dict[str, object | None]:
+    return {
+        "Test generator (Model B)": parts.test_generator,
+        "Code generator (Model B)": parts.code_generator,
+        "Reviewer (Model C)": parts.reviewer,
+        "Sandbox": parts.sandbox,
+        "Triage (Model D)": parts.triage,
     }
-    missing = [name for name, part in names.items() if part is None]
+
+
+def build_designer(db: Database, parts: Parts) -> Designer:
+    missing = [name for name, part in part_names(parts).items() if part is None]
     if missing:
         raise PartsMissingError(f"Runs cannot start yet. Not connected: {', '.join(missing)}.")
     return Designer(

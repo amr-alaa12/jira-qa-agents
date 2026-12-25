@@ -27,18 +27,24 @@ const CATEGORIES = {
 const REFRESH_MS = 5000;
 const label = (track) => TRACKS[track].label;
 
-export default function Runs({ story, site, user, linked, onRun }) {
+export default function Runs({ story, site, user, connections, linked, onRun }) {
   const { data: history, error, loading, reload } = useLoad(() => api.runs(story.key, site), []);
   if (loading) return <Loading>Loading runs</Loading>;
   if (!history) return <Problem error={error} />;
 
   const chosen = history.find((run) => run.run_id === linked) ?? history[0];
+  const missing = (connections?.parts ?? []).filter((part) => !part.connected);
   const started = async (run) => {
     await reload();
     onRun(run.run_id);
   };
   return (
     <div className="space-y-6">
+      {missing.length > 0 && (
+        <Notice tone="warn">
+          Runs cannot start yet. Not connected: {missing.map((part) => part.name).join(", ")}.
+        </Notice>
+      )}
       <Start story={story} site={site} onStarted={started} />
       <Problem error={error} />
       {!chosen && <Notice>No runs yet.</Notice>}

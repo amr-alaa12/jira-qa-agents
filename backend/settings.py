@@ -67,9 +67,10 @@ class Settings:
     # Empty: they are read from the description.
     jira_ac_field: str = ""
 
-    # The Model B server (ai_models/server.py). Its key is read from
-    # MODEL_B_API_KEY by the model gateway.
+    # The Model B server (ai_models/server.py). An address saved in the app's
+    # Settings comes first (see pipeline.py).
     model_b_url: str = ""
+    model_b_api_key: str = ""
 
     # Report every outcome as a comment in Jira. Needs write:jira-work in the
     # Atlassian developer console first: sign-in fails without it.
@@ -99,6 +100,7 @@ class Settings:
             frontend_url=(env.get("FRONTEND_URL", "").strip() or _default_frontend_url()).rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
+            model_b_api_key=env.get("MODEL_B_API_KEY", "").strip(),
             jira_comments=jira_comments,
             atlassian_scopes=(*ATLASSIAN_SCOPES, JIRA_WRITE_SCOPE)
             if jira_comments

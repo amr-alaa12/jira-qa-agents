@@ -17,6 +17,7 @@ export default function Stories({ user, place, go }) {
     [site],
   );
 
+  const { data: connections } = useLoad(api.connections, []);
   const story = stories?.find((item) => item.key === place.story) ?? stories?.[0];
   const section = SECTIONS[place.section] ? place.section : place.run ? "runs" : "drafts";
   const open = (key) => go({ site, story: key, section });
@@ -50,7 +51,7 @@ export default function Stories({ user, place, go }) {
               />
               <Section
                 key={`${site}-${story.key}-${section}`}
-                {...{ section, story, site, user }}
+                {...{ section, story, site, user, connections }}
                 linked={place.story === story.key ? place.run : undefined}
                 onRun={(run) => go({ site, story: story.key, section: "runs", run })}
               />
@@ -62,10 +63,10 @@ export default function Stories({ user, place, go }) {
   );
 }
 
-function Section({ section, story, site, user, linked, onRun }) {
-  if (section === "runs") return <Runs {...{ story, site, user, linked, onRun }} />;
+function Section({ section, story, site, user, connections, linked, onRun }) {
+  if (section === "runs") return <Runs {...{ story, site, user, connections, linked, onRun }} />;
   if (section === "cases") return <TestCases story={story} site={site} />;
-  return <Drafts story={story} site={site} />;
+  return <Drafts {...{ story, site, connections }} />;
 }
 
 function Sync({ sites, site, onSite, onSynced }) {

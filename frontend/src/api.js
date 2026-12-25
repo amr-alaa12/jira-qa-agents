@@ -66,6 +66,11 @@ export const api = {
   files: (id) => call("GET", run(id, "/artifacts")),
   file: async (id, fileId) => (await send("GET", run(id, `/artifacts/${fileId}`))).text(),
 
+  connections: () => call("GET", "/connections"),
+  connectModelB: (url, key) =>
+    send("PUT", "/connections/model-b", { body: { url, api_key: key } }),
+  disconnectModelB: () => send("DELETE", "/connections/model-b"),
+
   users: () => call("GET", "/users"),
   setRole: (id, role) => call("PUT", `/users/${id}/role`, { body: { role } }),
 

@@ -15,7 +15,17 @@ from pymongo.database import Database
 
 from backend.db import next_id
 from backend.domain import Artifact, AtlassianTokens, Draft, Feedback, Role, User
-from backend.models import ARTIFACTS, CONFIG, DRAFTS, FEEDBACK, RUNS, STORIES, USERS, utcnow
+from backend.models import (
+    ARTIFACTS,
+    CONFIG,
+    CONNECTIONS,
+    DRAFTS,
+    FEEDBACK,
+    RUNS,
+    STORIES,
+    USERS,
+    utcnow,
+)
 from backend.schemas import Config, RunResult, Story
 from backend.security import TokenCipher
 
@@ -424,3 +434,34 @@ class ConfigRepository(_Repository):
             return_document=ReturnDocument.AFTER,
         )
         return Config.model_validate(doc)
+
+
+class ModelBConnectionRepository(_Repository):
+    """Where Model B runs, if an administrator saved it. The key is encrypted."""
+
+    collection_name = CONNECTIONS
+    _DOC_ID = "model_b"
+
+    def __init__(self, db: Database, cipher: TokenCipher) -> None:
+        super().__init__(db)
+        self._cipher = cipher
+
+    def exists(self) -> bool:
+        return self._collection.count_documents({"_id": self._DOC_ID}, limit=1) > 0
+
+    def get(self) -> tuple[str, str] | None:
+        """The address and the key. None if the key was encrypted with an older secret."""
+        doc = self._collection.find_one({"_id": self._DOC_ID})
+        if doc is None:
+            return None
+        try:
+            return doc["url"], self._cipher.decrypt(doc["api_key_encrypted"])
+        except RuntimeError:
+            return None
+
+    def save(self, url: str, api_key: str) -> None:
+        doc = {"url": url, "api_key_encrypted": self._cipher.encrypt(api_key)}
+        self._collection.replace_one({"_id": self._DOC_ID}, doc, upsert=True)
+
+    def delete(self) -> None:
+        self._collection.delete_one({"_id": self._DOC_ID})

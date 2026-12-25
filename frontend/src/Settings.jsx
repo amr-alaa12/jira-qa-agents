@@ -9,12 +9,112 @@ export default function Settings({ user }) {
   const { data, error, loading } = useLoad(api.config, []);
   return (
     <main className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8">
-      <h1 className="text-2xl font-bold tracking-tight">Pipeline settings</h1>
+      <Connections />
+      <h1 className="border-t border-line pt-8 text-2xl font-bold tracking-tight">
+        Pipeline settings
+      </h1>
       {loading && <Loading />}
       <Problem error={error} />
       {data && <Form config={data} />}
       <Team me={user} />
     </main>
+  );
+}
+
+function Connections() {
+  const { data, error, loading, reload } = useLoad(api.connections, []);
+  const { busy, error: problem, act } = useAction();
+  const [url, setUrl] = useState("");
+  const [key, setKey] = useState("");
+  const connect = (event) => {
+    event.preventDefault();
+    act("connect", async () => {
+      await api.connectModelB(url, key);
+      setUrl("");
+      setKey("");
+      await reload();
+    });
+  };
+  const disconnect = () =>
+    act("disconnect", async () => {
+      await api.disconnectModelB();
+      await reload();
+    });
+  return (
+    <section className="space-y-5">
+      <h1 className="text-2xl font-bold tracking-tight">Connections</h1>
+      {loading && <Loading>Checking connections</Loading>}
+      <Problem error={error} />
+      {data && (
+        <>
+          <Notice tone={data.model_b_ready ? "good" : "warn"}>
+            {data.model_b_ready
+              ? "Model B is running and connected."
+              : "Model B does not answer. Start it on Colab, then enter its address below."}
+          </Notice>
+          <div>
+            <h2 className="mb-2 text-lg font-bold">Parts that a run needs</h2>
+            <ul className="divide-y divide-line rounded-md border border-line bg-white">
+              {data.parts.map((part) => (
+                <li key={part.name} className="flex justify-between gap-4 px-4 py-2.5">
+                  <span>{part.name}</span>
+                  <span className={part.connected ? "font-semibold text-good" : "text-muted"}>
+                    {part.connected ? "Connected" : "Not connected yet"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
+      <form onSubmit={connect} className="space-y-4">
+        <h2 className="text-lg font-bold">Connect Model B</h2>
+        <Field label="Address" hint="MODEL_B_URL from the Colab notebook. It changes every time.">
+          {(props) => (
+            <input
+              {...props}
+              type="url"
+              required
+              placeholder="https://name.trycloudflare.com"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="Key" hint="MODEL_B_API_KEY from the notebook. It is stored encrypted.">
+          {(props) => (
+            <input
+              {...props}
+              type="password"
+              required
+              autoComplete="off"
+              value={key}
+              onChange={(event) => setKey(event.target.value)}
+            />
+          )}
+        </Field>
+        <Problem error={problem} />
+        <div className="flex flex-wrap gap-3">
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={Boolean(busy)}
+            busy={busy === "connect" && "Trying Model B…"}
+          >
+            Test and connect
+          </Button>
+          {data?.model_b_saved && (
+            <Button
+              disabled={Boolean(busy)}
+              busy={busy === "disconnect" && "Removing…"}
+              onClick={disconnect}
+            >
+              Remove saved address
+            </Button>
+          )}
+        </div>
+      </form>
+    </section>
   );
 }
 

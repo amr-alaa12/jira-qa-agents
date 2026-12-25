@@ -11,9 +11,13 @@ from functools import lru_cache
 
 from pymongo import MongoClient, ReturnDocument
 from pymongo.database import Database
+from pymongo.errors import OperationFailure
 
 from backend.models import COUNTERS, INDEXES, OBSOLETE_INDEXES, STORIES
 from backend.settings import get_settings
+
+
+_INDEX_NOT_FOUND = 27  # MongoDB's error code
 
 
 @lru_cache
@@ -47,7 +51,12 @@ def _drop_obsolete_indexes(db: Database) -> None:
         existing = db[collection].index_information()
         for name in names:
             if name in existing and existing[name].get("unique"):
-                db[collection].drop_index(name)
+                try:
+                    db[collection].drop_index(name)
+                except OperationFailure as exc:
+                    # Another copy of the server started at the same time and was faster.
+                    if exc.code != _INDEX_NOT_FOUND:
+                        raise
 
 
 def next_id(db: Database, collection: str) -> int:

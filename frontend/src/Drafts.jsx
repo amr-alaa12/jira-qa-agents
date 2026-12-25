@@ -6,7 +6,7 @@ import { Button, CodeBlock, Field, Loading, Notice, Problem, Tabs } from "./ui.j
 
 const TRACK_NAMES = Object.fromEntries(Object.entries(TRACKS).map(([key, { label }]) => [key, label]));
 
-export default function Drafts({ story, site }) {
+export default function Drafts({ story, site, connections }) {
   const { data: drafts, error, loading, reload } = useLoad(() => api.drafts(story.key, site), []);
   const [typed, setTyped] = useState(null);
   const [track, setTrack] = useState("code");
@@ -47,6 +47,12 @@ export default function Drafts({ story, site }) {
             />
           )}
         </Field>
+        {connections?.model_b_ready === false && (
+          <Notice tone="warn">
+            Model B is not running, so it cannot write now. Start it on Colab, then ask an
+            administrator to connect it in Settings.
+          </Notice>
+        )}
         <div className="flex flex-wrap gap-3">
           {Object.entries(TRACKS).map(([key, { label }]) => (
             <Button

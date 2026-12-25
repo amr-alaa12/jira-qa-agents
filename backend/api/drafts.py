@@ -13,7 +13,7 @@ from pydantic import computed_field
 from pymongo.database import Database
 
 from backend.api.stories import SiteQuery, StoryRepoDep, my_story
-from backend.auth import CurrentUser, SettingsDep
+from backend.auth import CurrentUser
 from backend.db import get_database
 from backend.designer import (
     AgentError,
@@ -23,7 +23,7 @@ from backend.designer import (
     require_criteria,
 )
 from backend.domain import Draft, DraftRequest, Feedback
-from backend.pipeline import model_b_generator
+from backend.pipeline import ConnectedSettings, model_b_generator
 from backend.repositories import DraftRepository
 from backend.settings import ConfigurationError
 
@@ -41,10 +41,13 @@ class DraftAnswer(Draft):
         return True
 
 
-def get_generator(settings: SettingsDep) -> Generator:
+def get_generator(settings: ConnectedSettings) -> Generator:
     generator = model_b_generator(settings)
     if generator is None:
-        raise ConfigurationError("MODEL_B_URL is missing. Start the Model B server first.")
+        raise ConfigurationError(
+            "Model B is not connected. An administrator can connect it in Settings "
+            "(or set MODEL_B_URL)."
+        )
     return generator
 
 
