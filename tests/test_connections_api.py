@@ -19,12 +19,12 @@ def admin(client, admin_token):
 def test_model_b_is_connected_without_a_redeploy(admin, server_url, db):  # noqa: F811
     before = admin.get("/connections").json()
     assert (before["model_b_ready"], before["model_b_saved"]) == (False, False)
-    assert not any(part["connected"] for part in before["parts"])
+    assert [part["name"] for part in before["parts"] if part["connected"]] == ["Sandbox"]
 
     assert admin.put(URL, json={"url": f"{server_url}/", "api_key": KEY}).status_code == 204
     after = admin.get("/connections").json()
     assert (after["model_b_ready"], after["model_b_saved"]) == (True, True)
-    assert [part["connected"] for part in after["parts"]] == [True, True, False, False, False]
+    assert [part["connected"] for part in after["parts"]] == [True, True, False, True, False]
     assert KEY not in str(db["connections"].find_one())  # stored encrypted
     assert KEY not in str(after)
 

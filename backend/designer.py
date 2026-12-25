@@ -22,7 +22,11 @@ from pymongo.database import Database
 from backend.approval import approve, reject_decision, require_status
 from backend.artifacts import save_artifact
 from backend.domain import Artifact, ArtifactKind, Feedback
-from backend.evidence_report import build_evidence_report, run_outcome, save_evidence_report
+from backend.evidence_report import (
+    build_evidence_report,
+    run_outcome,
+    save_evidence_report,
+)
 from backend.heal_control import decide, recommend_max_heals, track_to_heal
 from backend.repositories import (
     ArtifactRepository,
@@ -41,6 +45,7 @@ from backend.schemas import (
     Person,
     RunResult,
     Score,
+    StageEvent,
     Story,
     StoryRun,
     StoryStatus,
@@ -182,9 +187,11 @@ class Designer:
         ``max_heals`` overrides the recommended limit.
         """
         story = self._story(story_key, site_id)
+        config = self._config.get()
         if max_heals is None:
-            config = self._config.get()
-            max_heals = recommend_max_heals(story, config.max_heals_default, config.heal_rules)
+            max_heals = recommend_max_heals(
+                story, config.max_heals_default, config.heal_rules
+            )
         return self._story_runs.save(
             StoryRun(
                 run_id=uuid.uuid4().hex,
@@ -192,6 +199,8 @@ class Designer:
                 story_key=story_key,
                 interface_skeleton=interface_skeleton,
                 started_by=started_by,
+                story_snapshot=story,
+                config_snapshot=config,
                 max_heals=max_heals,
             )
         )
@@ -201,20 +210,29 @@ class Designer:
 
         Changes ``run`` itself and saves it after every step.
         """
-        story = self._story(run.story_key, run.site_id)
-        config = self._config.get()
+        story = run.story_snapshot or self._story(run.story_key, run.site_id)
+        config = run.config_snapshot or self._config.get()
         try:
             pending = list(tracks)
             while pending:
                 attempt = Attempt(number=len(run.attempts) + 1, tracks=pending)
                 run.attempts.append(attempt)
-                problems = self._generate_and_review(run, story, pending, config.threshold)
+                problems = self._generate_and_review(
+                    run, story, pending, config.threshold
+                )
                 source = "reviewer"
                 if not problems:
-                    problems = self._execute(run, story, config.pass_runs, config.max_reruns)
+                    problems = self._execute(
+                        run, story, config.pass_runs, config.max_reruns
+                    )
                     source = "triage"
-                for track, text in problems.items():
-                    attempt.feedback[track] = self._record_feedback(run, track, source, text)
+                if source == "triage":
+                    for track, text in problems.items():
+                        attempt.feedback[track] = self._record_feedback(
+                            run, track, source, text, run.interface_skeleton
+                        )
+                else:
+                    attempt.feedback.update(problems)
                 pending = self._heal(run, problems)
         except (_Escalate, AgentError) as reason:
             run.escalation_reason = str(reason)
@@ -246,6 +264,7 @@ class Designer:
             raise ValueError("Choose what to write again and say why.")
         run = require_status(self._story_runs, run_id, "awaiting_approval")
         self._story(run.story_key, run.site_id)
+        run.events.append(StageEvent(stage="approval", detail="rejected"))
         run.decisions.append(reject_decision(expert, list(problems), feedback.strip()))
         try:
             # Saves the run, so a second decision at the same time stops here.
@@ -255,7 +274,9 @@ class Designer:
             self._set_status(run, "escalated")
             pending = []
         for track, text in problems.items():
-            self._record_feedback(run, track, "human_expert", text)
+            self._record_feedback(
+                run, track, "human_expert", text, run.interface_skeleton
+            )
         return run, pending
 
     def _story(self, story_key: str, site_id: str | None) -> Story:
@@ -275,42 +296,115 @@ class Designer:
     ) -> dict[Track, str]:
         """New T* and/or C*. Returns the feedback of each track that is too low."""
         self._set_status(run, "generating")
+        interface_skeleton = run.interface_skeleton
         candidates: dict[Track, list[GeneratedOutput]] = {}
-        errors: dict[Track, list[str]] = {}
+
         for track in tracks:
-            previous = run.tests if track == "tests" else run.code
-            brief = build_brief(
-                story,
-                track,
-                self._feedback.list(story.key, track, run.site_id),
-                run.interface_skeleton,
-                previous_output=previous.content if previous else "",
+            history = [
+                item
+                for item in self._feedback.list(story.key, track, run.site_id)
+                if item.run_id == run.run_id
+                or (item.run_id is None and item.source == "team_lead")
+            ]
+            candidates[track] = []
+            version = 1 + max(
+                (c.version for c in run.candidates if c.track == track), default=0
             )
-            candidates[track], errors[track] = [], []
             for model in MODELS:
+                previous = next(
+                    (
+                        c
+                        for c in reversed(run.candidates)
+                        if c.track == track and c.model == model
+                    ),
+                    None,
+                )
+                own_history = [item for item in history if item.model in (None, model)]
+                brief = build_brief(
+                    story,
+                    track,
+                    own_history,
+                    interface_skeleton,
+                    previous_output=previous.content if previous else "",
+                )
                 try:
-                    candidates[track].append(self._generate(brief, model))
-                except AgentError as error:
-                    errors[track].append(f"Model {model}: {error}")
+                    output = self._generate(brief, model).model_copy(
+                        update={"version": version}
+                    )
+                    candidates[track].append(output)
+                    run.candidates.append(output)
+                except AgentError:
+                    # A provider error can include a raw response. Never forward it.
+                    run.events.append(
+                        StageEvent(
+                            stage="generation",
+                            track=track,
+                            model=model,
+                            version=version,
+                            detail="No valid output",
+                        )
+                    )
 
         self._set_status(run, "reviewing")
         problems: dict[Track, str] = {}
         for track, outputs in candidates.items():
             if not outputs:
-                problems[track] = "No valid output was generated. " + " ".join(errors[track])
+                problems[track] = "No valid output was generated. Please retry."
+                self._record_feedback(
+                    run, track, "reviewer", problems[track], interface_skeleton
+                )
                 continue
-            scored = [(self._reviewer.score(story, output), output) for output in outputs]
-            run.scores.extend(score for score, _ in scored)
-            run.attempts[-1].scores.extend(score for score, _ in scored)
+            scored = []
+            for output in outputs:
+                score = self._reviewer.score(story, output)
+                if (score.story_key, score.track, score.model) != (
+                    story.key,
+                    track,
+                    output.model,
+                ):
+                    raise AgentError("Reviewer returned a score for another candidate.")
+                score = score.model_copy(update={"version": output.version})
+                scored.append((score, output))
+                run.scores.append(score)
+                run.attempts[-1].scores.append(score)
+                run.events.append(
+                    StageEvent(
+                        stage="score",
+                        track=track,
+                        model=output.model,
+                        version=output.version,
+                        detail=str(score.score),
+                    )
+                )
             score, best = select_best(scored)
+            run.events.append(
+                StageEvent(
+                    stage="selection",
+                    track=track,
+                    model=best.model,
+                    version=best.version,
+                    detail=f"Selected at {score.score}",
+                )
+            )
             if track == "tests":
                 run.tests = best
             else:
                 run.code = best
             if score.score < threshold:
-                problems[track] = score.feedback or (
-                    f"The score {score.score:.2f} is below the threshold {threshold:.2f}."
-                )
+                problems[track] = "Below threshold"
+                for verdict, candidate in scored:
+                    message = (
+                        verdict.feedback
+                        or f"Score {verdict.score:.2f} below {threshold:.2f}."
+                    )
+                    self._record_feedback(
+                        run,
+                        track,
+                        "reviewer",
+                        message,
+                        interface_skeleton,
+                        model=candidate.model,
+                    )
         return problems
 
     def _generate(self, brief: Brief, model: ModelName) -> GeneratedOutput:
@@ -329,49 +423,91 @@ class Designer:
         """Run T* against C*. Returns the feedback of each track to heal."""
         assert run.tests is not None and run.code is not None
         tests, code = run.tests.content, run.code.content
-        reruns = 0
+        finished: list[RunResult] = []
+        slots = list(range(pass_runs))
         while True:
             self._set_status(run, "running")
+            remaining = max_reruns - run.reruns_used
             results = self._store_runs(
-                run, self._sandbox.run(story.key, code, tests, pass_runs, max_reruns)
+                run, self._sandbox.run(story.key, code, tests, len(slots), remaining)
             )
-            broken = [result for result in results if result.environment_error]
-            finished = [result for result in results if not result.environment_error]
-            self._store_triage(run, [_environment_result(result) for result in broken])
-            if len(finished) < pass_runs:
-                run.reruns_used += max(len(broken) - 1, 0)
+            completed = []
+            retry = False
+            for result in results:
+                if retry:
+                    run.reruns_used += 1
+                    run.events.append(
+                        StageEvent(
+                            stage="rerun",
+                            run_number=result.run_number,
+                            detail="Sandbox environment retry",
+                        )
+                    )
+                retry = result.environment_error
+                if retry:
+                    self._classify(run, _environment_result(result), result.run_number)
+                else:
+                    completed.append(result)
+            if len(completed) != len(slots) or run.reruns_used > max_reruns:
                 raise _Escalate(
-                    f"The sandbox finished {len(finished)} of {pass_runs} runs. "
-                    "This is an environment problem, not a problem in the tests or the code."
+                    f"The sandbox finished {pass_runs - len(slots) + len(completed)} of {pass_runs} runs. "
+                    "Environment retry limit reached."
                 )
-            run.reruns_used += len(broken)
+            if not finished:
+                finished = completed
+            else:
+                for slot, replacement in zip(slots, completed, strict=True):
+                    finished[slot] = replacement
 
-            triaged = [
-                self._triage.classify(story, failure, tests, code, finished)
-                for failure in _distinct_failures(finished)
-            ]
-            self._store_triage(run, triaged)
-            if not triaged:
-                return {}
-            problems = _problems_by_track(triaged)
-            if problems:
-                return problems
-            if any(result.category == "flaky" for result in triaged):
+            triaged = []
+            verdicts: dict[str, TriageResult] = {}
+            slots = []
+            for index, result in enumerate(finished):
+                for failure in _distinct_failures([result]):
+                    key = failure.model_dump_json()
+                    if key not in verdicts:
+                        verdict = self._triage.classify(
+                            story, failure, tests, code, finished
+                        )
+                        verdicts[key] = verdict
+                        self._classify(run, verdict, result.run_number)
+                        triaged.append(verdict)
+                    verdict = verdicts[key]
+                    if verdict.category == "environment" and index not in slots:
+                        slots.append(index)
+            if not slots:
+                if any(
+                    t.category == "flaky" and t.culprit_track is None for t in triaged
+                ):
+                    raise _Escalate("A test is flaky and the culprit track is unknown.")
+                return _problems_by_track(triaged)
+            if run.reruns_used >= max_reruns:
                 raise _Escalate(
-                    "A test is flaky and Triage could not tell whether the tests or the "
-                    "code cause it."
+                    f"The environment still fails after {max_reruns} re-runs."
                 )
-            # Triage found an environment failure that the Sandbox did not mark.
-            if reruns >= max_reruns:
-                raise _Escalate(f"The environment still fails after {max_reruns} re-runs.")
-            reruns += 1
             run.reruns_used += 1
+            run.events.append(
+                StageEvent(stage="rerun", detail=f"Retry environment slots {slots}")
+            )
+
+    def _classify(self, run: StoryRun, verdict: TriageResult, number: int) -> None:
+        self._store_triage(run, [verdict])
+        run.events.append(
+            StageEvent(
+                stage="classification",
+                track=track_to_heal(verdict),
+                run_number=number,
+                detail=f"{verdict.category}, provisional={verdict.provisional}: {verdict.reason}",
+            )
+        )
 
     def _store_triage(self, run: StoryRun, results: list[TriageResult]) -> None:
         run.triage_results.extend(results)
         run.attempts[-1].triage.extend(
             TriageSummary(
-                test_name=result.failure.test_name, category=result.category, reason=result.reason
+                test_name=result.failure.test_name,
+                category=result.category,
+                reason=result.reason,
             )
             for result in results
         )
@@ -386,13 +522,23 @@ class Designer:
         number = earlier[-1].run_number if earlier else 0
         stored = [
             self._runs.add(
-                result.model_copy(update={"story_key": run.story_key, "run_number": number + i}),
+                result.model_copy(
+                    update={"story_key": run.story_key, "run_number": number + i}
+                ),
                 run.site_id,
             )
             for i, result in enumerate(results, start=1)
         ]
         run.run_results.extend(stored)
         run.attempts[-1].run_numbers.extend(result.run_number for result in stored)
+        for result in stored:
+            run.events.append(
+                StageEvent(
+                    stage="execution",
+                    run_number=result.run_number,
+                    detail=run_outcome(result),
+                )
+            )
         return stored
 
     # -- healing ----------------------------------------------------------- #
@@ -404,6 +550,9 @@ class Designer:
         for track in problems:
             decision = decide(used, run.max_heals, track)
             if decision.escalate:
+                run.events.append(
+                    StageEvent(stage="heal", track=track, detail="budget exhausted")
+                )
                 raise _Escalate(
                     f"No heals left for the {track} track "
                     f"({run.heals_used} of {run.max_heals} used)."
@@ -411,13 +560,32 @@ class Designer:
             used = decision.heals_used
         run.heals_used = used
         run.healed_tracks.extend(problems)
+        for i, track in enumerate(problems, start=used - len(problems) + 1):
+            run.events.append(
+                StageEvent(stage="heal", track=track, detail=f"{i}/{run.max_heals}")
+            )
         self._set_status(run, "healing")
         return list(problems)
 
-    def _record_feedback(self, run: StoryRun, track: Track, source: str, text: str) -> str:
-        """Save the feedback for the next brief of ``track``; returns it cleaned."""
-        other = run.code if track == "tests" else run.tests
-        text = clean_feedback(text, other.content if other else "", run.interface_skeleton)
+    def _record_feedback(
+        self,
+        run: StoryRun,
+        track: Track,
+        source: str,
+        text: str,
+        interface_skeleton: str,
+        model: ModelName | None = None,
+    ) -> str:
+        # Shared triage and expert feedback must omit quotes from either candidate,
+        # including the losing model and earlier versions of both tracks.
+        text = clean_feedback(
+            text, "\n".join(c.content for c in run.candidates), interface_skeleton
+        )
+        run.events.append(
+            StageEvent(
+                stage="feedback", track=track, model=model, detail=f"{source}: {text}"
+            )
+        )
         self._feedback.add(
             Feedback(
                 site_id=run.site_id,
@@ -425,12 +593,16 @@ class Designer:
                 source=source,
                 track=track,
                 text=text,
+                run_id=run.run_id,
+                model=model,
             )
         )
+
         return text
 
     # -- state and outputs ------------------------------------------------- #
     def _set_status(self, run: StoryRun, status: StoryStatus) -> StoryRun:
+        run.events.append(StageEvent(stage="status", detail=status))
         return self._story_runs.set_status(run, status)
 
     def _save_outputs(self, run: StoryRun) -> None:
@@ -443,13 +615,19 @@ class Designer:
         self._remember(
             run,
             save_artifact(
-                run.story_key, kind, content, site_id=run.site_id, repository=self._artifacts
+                run.story_key,
+                kind,
+                content,
+                site_id=run.site_id,
+                repository=self._artifacts,
             ),
         )
 
     @staticmethod
     def _remember(run: StoryRun, *artifacts: Artifact) -> None:
-        run.artifact_ids.extend(artifact.id for artifact in artifacts if artifact.id is not None)
+        run.artifact_ids.extend(
+            artifact.id for artifact in artifacts if artifact.id is not None
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -480,7 +658,6 @@ def build_brief(
 
 _FENCED_BLOCK = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _REMOVED = "[removed]"
-_SHORTEST_COPIED_LINE = 10  # shorter lines, like "return x", also occur in prose
 
 
 def clean_feedback(text: str, other_track: str, interface_skeleton: str = "") -> str:
@@ -491,11 +668,22 @@ def clean_feedback(text: str, other_track: str, interface_skeleton: str = "") ->
     removed. Lines of the interface skeleton stay: both tracks have it.
     """
     text = _FENCED_BLOCK.sub(_REMOVED, text)
+    text = re.sub(r"`[^`]*`", _REMOVED, text)
     shared = {line.strip() for line in interface_skeleton.splitlines()}
     copied = {line.strip() for line in other_track.splitlines()} - shared
     for line in sorted(copied, key=len, reverse=True):
-        if len(line) >= _SHORTEST_COPIED_LINE:
-            text = text.replace(line, _REMOVED)
+        if line:
+            pattern = r"\s+".join(map(re.escape, line.split()))
+            text = re.sub(r"(?<!\w)" + pattern + r"(?!\w)", _REMOVED, text)
+
+    # A quoted fragment may be shorter than its source line.
+    def scrub_quote(match):
+        fragment = match.group(1).strip()
+        if fragment and fragment in other_track and fragment not in interface_skeleton:
+            return _REMOVED
+        return match.group()
+
+    text = re.sub(r"""["']([^"'\n]+)["']""", scrub_quote, text)
     return text.strip()
 
 
@@ -535,9 +723,16 @@ def _distinct_failures(results: list[RunResult]) -> list[Failure]:
 
 def _environment_result(result: RunResult) -> TriageResult:
     """The Sandbox already knows this was the environment; no model is needed."""
-    failure = result.failures[0] if result.failures else _unnamed_failure("Environment error.")
+    failure = (
+        result.failures[0]
+        if result.failures
+        else _unnamed_failure("Environment error.")
+    )
     return TriageResult(
-        failure=failure, category="environment", reason="Reported by the Sandbox."
+        failure=failure,
+        category="environment",
+        reason="Reported by the Sandbox.",
+        confidence=1.0,
     )
 
 
@@ -552,7 +747,11 @@ def _problems_by_track(triaged: list[TriageResult]) -> dict[Track, str]:
         if track is not None:
             reason = result.reason or f"Triage: {result.category.replace('_', ' ')}."
             reasons.setdefault(track, []).append(reason)
-    return {track: "\n".join(dict.fromkeys(reasons[track])) for track in TRACKS if track in reasons}
+    return {
+        track: "\n".join(dict.fromkeys(reasons[track]))
+        for track in TRACKS
+        if track in reasons
+    }
 
 
 def run_log(run: StoryRun) -> str:
@@ -571,5 +770,8 @@ def run_log(run: StoryRun) -> str:
             lines.append(f"  {failure.test_name}: {failure.message}")
             lines += [f"    {line}" for line in failure.traceback.splitlines()]
     for triage in run.triage_results:
-        lines += ["", f"Triage: {triage.failure.test_name}: {triage.category}. {triage.reason}"]
+        lines += [
+            "",
+            f"Triage: {triage.failure.test_name}: {triage.category}. {triage.reason}",
+        ]
     return "\n".join(lines) + "\n"

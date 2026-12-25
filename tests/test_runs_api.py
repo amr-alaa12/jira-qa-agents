@@ -159,7 +159,8 @@ def test_missing_parts_are_named(api, db):
 def test_the_real_parts_are_reported_as_missing(api):
     app.dependency_overrides.pop(get_parts)
     detail = api.start().json()["detail"]
-    for name in ("Reviewer", "Sandbox", "Triage"):
+    assert "Sandbox" not in detail
+    for name in ("Reviewer", "Triage"):
         assert name in detail
 
 

@@ -429,7 +429,7 @@ def test_no_valid_candidate_uses_a_heal(db):
     world = World(db, code=FakeGenerator("code", failing_models=("A", "B")))
     run = world.run(max_heals=1)
     assert (run.status, run.heals_used) == ("escalated", 1)
-    assert "Model B: no answer" in world.code.briefs[1].feedback[0]
+    assert world.code.briefs[1].feedback == ["No valid output was generated. Please retry."]
 
 
 @pytest.mark.parametrize("change", [{"content": "  "}, {"track": "tests"}, {"model": "B"}])

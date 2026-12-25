@@ -18,6 +18,7 @@ from backend.designer import Designer, Generator, Reviewer, Sandbox, Triage
 from backend.model_b_generator import ModelBGenerator
 from backend.model_gateway import ModelGateway, model_b_provider
 from backend.repositories import ModelBConnectionRepository
+from backend.sandbox import SandboxRunner
 from backend.security import FernetTokenCipher
 from backend.settings import Settings
 
@@ -72,7 +73,7 @@ def get_parts(settings: ConnectedSettings) -> Parts:
         test_generator=generator,
         code_generator=generator,
         # reviewer=...  Model C
-        # sandbox=...   the Sandbox Runner
+        sandbox=SandboxRunner(),
         # triage=...    Model D
     )
 

@@ -61,6 +61,8 @@ class Feedback(BaseModel):
     site_id: str | None = None
     story_key: str
     source: str
+    model: ModelName | None = None
+    run_id: str | None = None
     track: Track | None = None
     text: str
     created_at: datetime | None = None

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from backend.models import utcnow
 from backend.repositories import NotFoundError
-from backend.schemas import Decision, Person, StoryRun, StoryStatus, Track
+from backend.schemas import Decision, Person, StageEvent, StoryRun, StoryStatus, Track
 from backend.story_runs import StoryRunRepository
 
 
@@ -20,6 +20,7 @@ def approve(runs: StoryRunRepository, run_id: str, expert: Person | None = None)
     """The expert accepts the evidence: the story is verified."""
     run = require_status(runs, run_id, "awaiting_approval")
     run.decisions.append(Decision(action="approved", expert=expert, at=utcnow()))
+    run.events.append(StageEvent(stage="approval", detail="approved"))
     return runs.set_status(run, "passed")
 
 

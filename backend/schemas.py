@@ -14,7 +14,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from backend.models import utcnow
 
 Track = Literal["tests", "code"]
 ModelName = Literal["A", "B"]
@@ -63,6 +65,7 @@ class GeneratedOutput(BaseModel):
     track: Track
     model: ModelName
     content: str
+    version: int = Field(default=1, ge=1)
 
 
 class Score(BaseModel):
@@ -71,6 +74,7 @@ class Score(BaseModel):
     story_key: str
     track: Track
     model: ModelName
+    version: int = Field(default=1, ge=1)
     score: float = Field(ge=0, le=1)
     feedback: str = ""
 
@@ -120,6 +124,15 @@ class TriageResult(BaseModel):
     category: TriageCategory
     reason: str = ""
     culprit_track: Track | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    provisional: bool = False
+
+    @model_validator(mode="after")
+    def flag_weak_evidence(self):
+        self.provisional = (
+            self.provisional or self.confidence is None or self.confidence < 0.5
+        )
+        return self
 
 
 class HealDecision(BaseModel):
@@ -271,6 +284,27 @@ class JiraComment(BaseModel):
     at: datetime
 
 
+class StageEvent(BaseModel):
+    timestamp: datetime = Field(default_factory=utcnow)
+    stage: Literal[
+        "generation",
+        "status",
+        "score",
+        "selection",
+        "classification",
+        "heal",
+        "approval",
+        "rerun",
+        "execution",
+        "feedback",
+    ]
+    track: Track | None = None
+    model: ModelName | None = None
+    version: int | None = None
+    detail: str
+    run_number: int | None = None
+
+
 class StoryRun(BaseModel):
     """The state of one verification of one story, saved after every step."""
 
@@ -280,6 +314,10 @@ class StoryRun(BaseModel):
     interface_skeleton: str = ""
     started_by: Person | None = None
     status: StoryStatus = "generating"
+    candidates: list[GeneratedOutput] = Field(default_factory=list)
+    events: list[StageEvent] = Field(default_factory=list)
+    story_snapshot: Story | None = None
+    config_snapshot: Config | None = None
     status_history: list[StoryStatus] = Field(default_factory=list)
     heals_used: int = 0
     max_heals: int
