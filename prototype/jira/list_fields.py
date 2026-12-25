@@ -6,7 +6,7 @@ import requests
 from dotenv import load_dotenv
 from requests.auth import HTTPBasicAuth
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
 base_url = os.getenv("JIRA_BASE_URL", "").rstrip("/")

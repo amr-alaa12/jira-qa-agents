@@ -7,6 +7,7 @@ exponential backoff, and JSONL usage/cost logging.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from abc import ABC, abstractmethod
@@ -34,6 +35,8 @@ except ImportError:
         seconds: float = 0.0
         cost: float = 0.0
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_LOG_PATH = Path("storage/logs/model_calls.jsonl")
 
@@ -147,10 +150,14 @@ class OpenAICompatibleProvider(BaseProvider):
         api_key_env: str = "GROQ_API_KEY",
         cost_per_1m_in: float = 0.0,
         cost_per_1m_out: float = 0.0,
+        system_prompt: str = "",
+        timeout_seconds: float = 60,
     ):
         self.name = model_id
         self.model_id = model_id
         self.base_url = base_url.rstrip("/")
+        self.system_prompt = system_prompt
+        self.timeout_seconds = timeout_seconds
         self.api_key_env = api_key_env
         self.cost_per_1m_in = cost_per_1m_in
         self.cost_per_1m_out = cost_per_1m_out
@@ -162,10 +169,13 @@ class OpenAICompatibleProvider(BaseProvider):
         if not api_key:
             raise RuntimeError(f"Missing environment variable: {self.api_key_env}")
 
+        messages = [{"role": "user", "content": request.prompt}]
+        if self.system_prompt:
+            messages.insert(0, {"role": "system", "content": self.system_prompt})
         url = f"{self.base_url}/chat/completions"
         payload = {
             "model": self.model_id,
-            "messages": [{"role": "user", "content": request.prompt}],
+            "messages": messages,
             "max_tokens": request.max_tokens,
         }
         headers = {
@@ -177,7 +187,7 @@ class OpenAICompatibleProvider(BaseProvider):
         )
 
         start = time.perf_counter()
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         elapsed = time.perf_counter() - start
 
@@ -224,7 +234,6 @@ class ModelGateway:
         attempts: int,
         error: Optional[str] = None,
     ) -> None:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
         record = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "model": request.model_name,
@@ -235,8 +244,12 @@ class ModelGateway:
             "cost": response.cost if response else 0.0,
             "error": error,
         }
-        with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+        except OSError as exc:  # e.g. Vercel's read-only disk: keep the answer
+            logger.warning("Could not write the model call log: %s", exc)
 
     def generate(self, request: ModelRequest) -> ModelResponse:
         """Call the registered provider with exponential backoff retries and JSONL logging."""
@@ -254,6 +267,12 @@ class ModelGateway:
                 response = provider.call(request)
                 self._log_call(request, response, attempts=attempt)
                 return response
+            except TimeoutError as exc:
+                # The same request would time out again, and the model is still busy.
+                self._log_call(request, None, attempts=attempt, error=str(exc))
+                raise RuntimeError(
+                    f"Model '{request.model_name}' did not answer in time."
+                ) from exc
             except Exception as exc:
                 last_exc = exc
                 if attempt < self.max_retries:
@@ -263,6 +282,19 @@ class ModelGateway:
         raise RuntimeError(
             f"ModelGateway failed for '{request.model_name}' after {self.max_retries} attempts: {last_exc}"
         ) from last_exc
+
+
+def model_b_provider(server_url: str) -> OpenAICompatibleProvider:
+    """Our trained Model B, served by ``ai_models/server.py``."""
+    from ai_models.prompts import SYSTEM_GEN
+
+    return OpenAICompatibleProvider(
+        model_id="model_b",
+        base_url=f"{server_url.rstrip('/')}/v1",
+        api_key_env="MODEL_B_API_KEY",
+        system_prompt=SYSTEM_GEN,
+        timeout_seconds=280,  # below Vercel's 300 s limit for one request
+    )
 
 
 def build_default_gateway(use_mocks: bool = True) -> ModelGateway:
@@ -275,14 +307,7 @@ def build_default_gateway(use_mocks: bool = True) -> ModelGateway:
         gw.register("D", MockProvider('{"category": "code_bug", "reason": "Assertion failed"}', name="mock-D"))
     else:
         gw.register("A", GeminiProvider("gemini-2.0-flash"))
-        gw.register(
-            "B",
-            OpenAICompatibleProvider(
-                model_id="qwen/qwen3-32b",
-                base_url="https://api.groq.com/openai/v1",
-                api_key_env="GROQ_API_KEY",
-            ),
-        )
+        gw.register("B", model_b_provider(os.getenv("MODEL_B_URL", "")))
         gw.register("C", GeminiProvider("gemini-2.0-flash"))
         gw.register(
             "D",

@@ -14,7 +14,7 @@ requests
 python-dotenv
 pandas
 openpyxl
-streamlit
+streamlit>=1.42
 
 # Classifier / generator (merged from generator/requirements.txt)
 scikit-learn

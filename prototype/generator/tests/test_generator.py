@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from generator import CATEGORIES, TEST_CASE_FIELDS, generate_for_stories, generate_test_cases
+from prototype.generator import CATEGORIES, TEST_CASE_FIELDS, generate_for_stories, generate_test_cases
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 

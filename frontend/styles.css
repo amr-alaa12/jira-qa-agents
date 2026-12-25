@@ -1,0 +1,54 @@
+:root {
+    --ink: #202c3b;
+    --muted: #5e6c7d;
+    --line: #e3e8ef;
+    --surface: #ffffff;
+--accent: #2459a6;
+--accent-hover: #194785;
+}
+.stApp { background: #f4f6f9; color: var(--ink); }
+[data-testid="stHeader"] { background: rgba(244, 246, 249, 0.96); }
+.block-container { max-width: 1080px; padding-top: 2.6rem; padding-bottom: 4rem; }
+h1, h2, h3, h4 { color: var(--ink); letter-spacing: -0.025em; }
+h1 { font-size: 2.35rem; font-weight: 700; }
+p, label, .stCaption { color: var(--muted); line-height: 1.6; }
+[data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"] {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: 0 2px 8px rgba(32, 44, 59, 0.035);
+}
+[data-testid="stExpander"] summary { color: var(--ink); font-weight: 600; }
+[data-testid="stBaseButton-primary"], .stButton > button[kind="primary"] {
+    background: var(--accent) !important; border: 1px solid var(--accent) !important;
+    color: #fff !important; border-radius: 10px !important; min-height: 2.8rem;
+    font-weight: 600 !important; box-shadow: 0 2px 5px rgba(41, 75, 112, 0.16);
+}
+[data-testid="stBaseButton-primary"] *, .stButton > button[kind="primary"] * {
+    color: #ffffff !important;
+}
+[data-testid="stBaseButton-primary"]:hover, .stButton > button[kind="primary"]:hover {
+    background: var(--accent-hover) !important; border-color: var(--accent-hover) !important;
+}
+[data-testid="stBaseButton-secondary"], .stDownloadButton button {
+    background: #fff !important; border: 1px solid #cbd5e1 !important;
+    color: #34465b !important; border-radius: 10px !important; min-height: 2.6rem;
+}
+[data-testid="stBaseButton-secondary"]:hover, .stDownloadButton button:hover {
+    background: #eef2f7 !important; border-color: #9eacbd !important;
+}
+[data-testid="stSelectbox"] > div > div {
+    background: #fff; border-radius: 10px; border-color: #d7dee8;
+}
+[data-testid="stSelectbox"] [data-baseweb="select"] {
+    background: #ffffff !important;
+    color: var(--ink) !important;
+}
+[data-testid="stSelectbox"] [data-baseweb="select"] * {
+    color: var(--ink) !important;
+}
+[data-testid="stAlert"] { border-radius: 12px; }
+hr { border-color: var(--line); }
+[data-testid="stLinkButton"] a {
+    background: var(--accent) !important; border-color: var(--accent) !important;
+    border-radius: 10px !important;
+}
+[data-testid="stLinkButton"] a * { color: #ffffff !important; }

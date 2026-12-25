@@ -13,6 +13,9 @@ feedback   {_id: int, story_key, source, track, text, created_at}
 runs       {_id: ObjectId, story_key, run_number, passed, environment_error,
             failures: [{test_name, message, traceback}], log_path, created_at}
 artifacts  {_id: int, story_key, kind, file_path, created_at}
+drafts     {_id: int, site_id, story_key, track, model, content, interface_skeleton,
+            feedback, fixed_from, created_by_id, created_at}
+story_runs {_id: run_id, story_key, status, ...}   (see story_runs.py)
 config     {_id: "config", threshold, pass_runs, max_reruns, max_heals_default}
 counters   {_id: <collection name>, seq: int}   (auto-increment integer ids)
 """
@@ -28,6 +31,7 @@ STORIES = "stories"
 FEEDBACK = "feedback"
 RUNS = "runs"
 ARTIFACTS = "artifacts"
+DRAFTS = "drafts"
 CONFIG = "config"
 COUNTERS = "counters"
 
@@ -47,6 +51,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("story_key", ASCENDING), ("run_number", ASCENDING)], unique=True)
     ],
     ARTIFACTS: [IndexModel([("story_key", ASCENDING), ("kind", ASCENDING)])],
+    DRAFTS: [IndexModel([("site_id", ASCENDING), ("story_key", ASCENDING)])],
 }
 
 # Indexes from earlier versions, dropped at start-up.

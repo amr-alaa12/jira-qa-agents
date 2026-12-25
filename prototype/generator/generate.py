@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any, List, Mapping, Optional, Sequence
 
 GENERATOR_DIR = Path(__file__).resolve().parent
-REPO_ROOT = GENERATOR_DIR.parent
+PROTOTYPE_DIR = GENERATOR_DIR.parent
+REPO_ROOT = PROTOTYPE_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from generator import (
+from prototype.generator import (
     CategoryModel,
     generate_for_stories,
     to_csv,
@@ -21,19 +22,19 @@ from generator import (
     to_playwright_python,
     to_xray_json,
 )
-from generator.classifier import LOW_CONFIDENCE, MODEL_PATH
+from prototype.generator.classifier import LOW_CONFIDENCE, MODEL_PATH
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Generate test cases from user stories.")
-    parser.add_argument("stories", nargs="?", default=str(REPO_ROOT / "examples" / "stories.json"),
-                        help="stories JSON file (default: examples/stories.json)")
+    parser.add_argument("stories", nargs="?", default=str(PROTOTYPE_DIR / "examples" / "stories.json"),
+                        help="stories JSON file (default: prototype/examples/stories.json)")
     parser.add_argument("--categories",
                         help="JSON file mapping story key -> list of categories; skips the AI model")
     parser.add_argument("--model", default=None,
                         help="trained AI model used when --categories is not given (default: self-made classifier)")
     parser.add_argument("--output", default=str(GENERATOR_DIR / "test_cases.json"),
-                        help="where to write the test cases (default: generator/test_cases.json)")
+                        help="where to write the test cases (default: prototype/generator/test_cases.json)")
     parser.add_argument("--optional", "--include-optional", action="store_true",
                         help="include optional attributes (priority, preconditions, execution_type, gherkin)")
     parser.add_argument("--deduplicate", action="store_true",

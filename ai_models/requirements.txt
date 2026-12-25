@@ -1,0 +1,8 @@
+# Only for the computer (or Colab) that runs the Model B server.
+torch
+transformers>=5
+peft>=0.22
+accelerate
+bitsandbytes; platform_system != "Darwin"
+fastapi>=0.115
+uvicorn>=0.30

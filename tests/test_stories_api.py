@@ -4,10 +4,38 @@ from __future__ import annotations
 
 import pytest
 
-from backend.api.stories import fake_fetch_stories, get_story_fetcher
+from backend.api.stories import get_story_fetcher
+from backend.jira_connector import fetch_stories
 from backend.main import app
 from backend.schemas import Story
 from tests.conftest import OTHER_SITE_ID, SITE_ID, auth_header, expire_tokens, sign_in
+
+
+def fake_fetch_stories(project_key: str, access_token: str, cloud_id: str) -> list[Story]:
+    """Two stories, without calling Jira."""
+    return [
+        Story(
+            key=f"{project_key}-1",
+            title="User can sign in",
+            description="As a user I want to sign in so that I can see my work.",
+            acceptance_criteria=[
+                "Valid credentials open the dashboard",
+                "Invalid credentials show an error message",
+            ],
+            priority="High",
+            story_points=3,
+            status="To Do",
+        ),
+        Story(
+            key=f"{project_key}-2",
+            title="User can reset the password",
+            description="As a user I want to reset my password if I forget it.",
+            acceptance_criteria=["A reset link is emailed to a registered address"],
+            priority="Medium",
+            story_points=2,
+            status="To Do",
+        ),
+    ]
 
 
 class RecordingFetcher:
@@ -129,9 +157,8 @@ def test_sync_validates_project_key(client, lead_token, fetcher):
     assert response.status_code == 422
 
 
-def test_default_fetcher_is_the_fake_until_the_connector_exists():
-    fetch = get_story_fetcher()
-    assert len(fetch("KAN", "token", "cloud")) >= 1
+def test_the_api_reads_stories_from_the_real_connector():
+    assert get_story_fetcher() is fetch_stories
 
 
 class PerUserFetcher:

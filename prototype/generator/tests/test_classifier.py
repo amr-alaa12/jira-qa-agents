@@ -1,9 +1,9 @@
 import json
 import pytest
 
-from generator import CategoryModel, SelfMadeClassifier, generate_test_cases, generate_with_model
-from generator.classifier import MODEL_PATH
-from generator.generate import main
+from prototype.generator import CategoryModel, SelfMadeClassifier, generate_test_cases, generate_with_model
+from prototype.generator.classifier import MODEL_PATH
+from prototype.generator.generate import main
 
 RESET_PASSWORD = {
     "key": "SHOP-1",
@@ -139,5 +139,5 @@ def test_real_model_classifies_the_example_criteria():
         "The login page loads in under 2 seconds",
     ])
     assert all(0 < confidence <= 1 for _, confidence in predictions)
-    from generator.core import CATEGORIES
+    from prototype.generator.core import CATEGORIES
     assert all(category in CATEGORIES for category, _ in predictions)

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pymongo.errors import PyMongoError
 
 from backend import auth
-from backend.api import config, stories
+from backend.api import config, drafts, stories
 from backend.db import init_db
 from backend.settings import ConfigurationError, get_settings
 
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.users_router)
     app.include_router(config.router)
     app.include_router(stories.router)
+    app.include_router(drafts.router)
 
     @app.exception_handler(ConfigurationError)
     async def configuration_error(_: Request, exc: ConfigurationError) -> JSONResponse:

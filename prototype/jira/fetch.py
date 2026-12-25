@@ -10,71 +10,10 @@ import requests
 from dotenv import load_dotenv
 from requests.auth import HTTPBasicAuth
 
-ROOT = Path(__file__).resolve().parent.parent
+from backend.jira_connector import adf_to_text, extract_criteria
+
+ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
-
-
-def adf_to_text(value):
-    """Convert Jira's Atlassian Document Format into readable text."""
-    if isinstance(value, str):
-        return value
-
-    if isinstance(value, list):
-        return "\n".join(
-            text for item in value
-            if (text := adf_to_text(item))
-        )
-
-    if isinstance(value, dict):
-        if value.get("type") == "text":
-            return value.get("text", "")
-
-        parts = []
-        for child in value.get("content", []):
-            text = adf_to_text(child)
-            if text:
-                parts.append(text)
-
-        result = "\n".join(parts)
-
-        if value.get("type") in ("bulletList", "orderedList"):
-            return "\n".join(f"- {part}" for part in parts)
-
-        return result
-
-    return ""
-
-
-def extract_criteria(description):
-    """Extract acceptance criteria from a description heading."""
-    text = adf_to_text(description)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-
-    criteria = []
-    collecting = False
-
-    for line in lines:
-        clean_line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
-
-        if re.match(r"^acceptance\s+criteria\s*:?\s*$", clean_line, re.I):
-            collecting = True
-            continue
-
-        if collecting:
-            if re.match(
-                r"^(description|attachments|comments|"
-                r"definition of done|notes|steps)\s*:?\s*$",
-                clean_line,
-                re.I,
-            ):
-                break
-
-            clean_line = re.sub(r"^\[[ xX]\]\s*", "", clean_line)
-
-            if clean_line:
-                criteria.append(clean_line)
-
-    return criteria
 
 
 def fetch_stories(project_key):
@@ -241,7 +180,7 @@ def fetch_stories(project_key):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        raise SystemExit("Usage: python jira/fetch.py PROJECT_KEY")
+        raise SystemExit("Usage: python -m prototype.jira.fetch PROJECT_KEY")
 
     try:
         fetch_stories(sys.argv[1])

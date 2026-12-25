@@ -5,7 +5,7 @@ from pathlib import Path
 import openpyxl
 import pytest
 
-from generator import (
+from prototype.generator import (
     ALL_FIELDS,
     OPTIONAL_FIELDS,
     TEST_CASE_FIELDS,
@@ -19,7 +19,7 @@ from generator import (
     to_playwright_python,
     to_xray_json,
 )
-from generator.generate import main
+from prototype.generator.generate import main
 
 STORY = {
     "key": "SHOP-1",

@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from generator.limits import (EXACT, MAX, MAX_EXCLUSIVE, MIN, MIN_EXCLUSIVE, RANGE, TRIGGER,
+from prototype.generator.limits import (EXACT, MAX, MAX_EXCLUSIVE, MIN, MIN_EXCLUSIVE, RANGE, TRIGGER,
                               extract_limits)
 
 

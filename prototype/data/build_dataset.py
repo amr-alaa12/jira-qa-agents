@@ -1,6 +1,6 @@
 """Builds data/requirements.csv (text,category) from phrase templates.
 
-Run:  python data/build_dataset.py
+Run:  python prototype/data/build_dataset.py
 To add more rows: add items to the lists/templates below (or append rows
 by hand to requirements.csv), then run validate_dataset.py.
 """

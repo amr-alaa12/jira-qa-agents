@@ -42,27 +42,27 @@ Optional enterprise attributes (`priority`, `preconditions`, `execution_type`, `
 From the repository root:
 
 ```bash
-python generator/generate.py
+python prototype/generator/generate.py
 ```
 
 CLI Options:
 
 ```bash
-python generator/generate.py examples/stories.json --output generator/test_cases.json
-python generator/generate.py examples/stories.json --optional
-python generator/generate.py examples/stories.json --deduplicate
-python generator/generate.py examples/stories.json --format csv --output test_cases.csv
-python generator/generate.py examples/stories.json --format excel --output test_cases.xlsx
-python generator/generate.py examples/stories.json --format gherkin --output test_cases.feature
-python generator/generate.py examples/stories.json --format xray --output xray_tests.json
-python generator/generate.py examples/stories.json --format playwright --output test_spec.py
-python generator/generate.py examples/stories.json --format cypress --output test_spec.cy.ts
+python prototype/generator/generate.py prototype/examples/stories.json --output prototype/generator/test_cases.json
+python prototype/generator/generate.py prototype/examples/stories.json --optional
+python prototype/generator/generate.py prototype/examples/stories.json --deduplicate
+python prototype/generator/generate.py prototype/examples/stories.json --format csv --output test_cases.csv
+python prototype/generator/generate.py prototype/examples/stories.json --format excel --output test_cases.xlsx
+python prototype/generator/generate.py prototype/examples/stories.json --format gherkin --output test_cases.feature
+python prototype/generator/generate.py prototype/examples/stories.json --format xray --output xray_tests.json
+python prototype/generator/generate.py prototype/examples/stories.json --format playwright --output test_spec.py
+python prototype/generator/generate.py prototype/examples/stories.json --format cypress --output test_spec.cy.ts
 ```
 
 ## Use it from code
 
 ```python
-from generator import generate_test_cases
+from prototype.generator import generate_test_cases
 
 test_cases = generate_test_cases(story, ["functional", "boundary"])
 ```
@@ -81,7 +81,7 @@ test_cases = generate_test_cases(
 Exporting to various formats:
 
 ```python
-from generator import to_csv, to_cypress_ts, to_excel, to_gherkin_feature, to_playwright_python, to_xray_json
+from prototype.generator import to_csv, to_cypress_ts, to_excel, to_gherkin_feature, to_playwright_python, to_xray_json
 
 csv_string = to_csv(test_cases)
 to_excel(test_cases, "test_cases.xlsx")
@@ -94,7 +94,7 @@ cypress_code = to_cypress_ts(story, test_cases)
 To generate for multiple stories:
 
 ```python
-from generator import generate_for_stories
+from prototype.generator import generate_for_stories
 
 test_cases = generate_for_stories(stories, {"SHOP-1": ["functional", "boundary"]})
 ```
@@ -102,7 +102,7 @@ test_cases = generate_for_stories(stories, {"SHOP-1": ["functional", "boundary"]
 Using the self-made category classifier:
 
 ```python
-from generator import CategoryModel, generate_with_model
+from prototype.generator import CategoryModel, generate_with_model
 
 model = CategoryModel()
 categories = model.predict(story["acceptance_criteria"])
@@ -124,5 +124,5 @@ test_cases = generate_with_model(stories, model=model)
 ## Run tests
 
 ```bash
-pytest generator -v
+pytest prototype -v
 ```

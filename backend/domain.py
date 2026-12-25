@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.schemas import Track
+from backend.schemas import ModelName, Track
 
 
 class Role(str, Enum):
@@ -73,6 +73,35 @@ class Artifact(BaseModel):
     kind: ArtifactKind
     file_path: str
     created_at: datetime | None = None
+
+
+class Draft(BaseModel):
+    """One file written by a model for a story. Not run or reviewed yet."""
+
+    id: int | None = None
+    site_id: str
+    story_key: str
+    track: Track
+    model: ModelName
+    content: str
+    interface_skeleton: str
+    feedback: str = ""  # what this draft was asked to fix
+    fixed_from: int | None = None  # the draft it corrects
+    created_by_id: int
+    created_at: datetime | None = None
+
+
+class DraftRequest(BaseModel):
+    """Write a new file, or fix ``fix_draft_id`` using ``feedback``."""
+
+    track: Track
+    interface_skeleton: str = Field(
+        min_length=1,
+        max_length=2000,
+        description="Signatures in solution.py, e.g. def shipping_fee(weight_kg):",
+    )
+    fix_draft_id: int | None = None
+    feedback: str = Field(default="", max_length=10_000)
 
 
 class RoleUpdate(BaseModel):

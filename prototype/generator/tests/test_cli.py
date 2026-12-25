@@ -3,10 +3,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from generator.generate import main
+from prototype.generator.generate import main
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "generator" / "generate.py"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = REPO_ROOT / "prototype" / "generator" / "generate.py"
 
 
 def write_json(path, data):
@@ -17,8 +17,8 @@ def write_json(path, data):
 def test_script_runs_on_the_example_stories(tmp_path):
     output = tmp_path / "test_cases.json"
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(REPO_ROOT / "examples" / "stories.json"),
-         "--categories", str(REPO_ROOT / "generator" / "categories.json"), "--output", str(output)],
+        [sys.executable, str(SCRIPT), str(REPO_ROOT / "prototype" / "examples" / "stories.json"),
+         "--categories", str(REPO_ROOT / "prototype" / "generator" / "categories.json"), "--output", str(output)],
         capture_output=True, text=True, cwd=REPO_ROOT,
     )
     assert result.returncode == 0, result.stderr

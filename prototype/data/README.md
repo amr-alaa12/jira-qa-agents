@@ -58,7 +58,7 @@ The dataset should satisfy these minimum requirements:
 From the project root directory, run:
 
 ```bash
-python data/validate_dataset.py
+python prototype/data/validate_dataset.py
 ```
 
 The validation script checks the CSV columns, empty text, category labels, duplicate texts, total number of rows, and minimum examples per category.
@@ -72,13 +72,13 @@ The dataset-generation script creates `requirements.csv` from predefined phrase 
 From the project root directory, run:
 
 ```bash
-python data/build_dataset.py
+python prototype/data/build_dataset.py
 ```
 
 After regenerating the dataset, validate it again:
 
 ```bash
-python data/validate_dataset.py
+python prototype/data/validate_dataset.py
 ```
 
 ## Adding New Examples

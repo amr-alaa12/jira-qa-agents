@@ -10,12 +10,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from pymongo import ASCENDING, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.database import Database
 
 from backend.db import next_id
-from backend.domain import Artifact, AtlassianTokens, Feedback, Role, User
-from backend.models import ARTIFACTS, CONFIG, FEEDBACK, RUNS, STORIES, USERS, utcnow
+from backend.domain import Artifact, AtlassianTokens, Draft, Feedback, Role, User
+from backend.models import ARTIFACTS, CONFIG, DRAFTS, FEEDBACK, RUNS, STORIES, USERS, utcnow
 from backend.schemas import Config, RunResult, Story
 from backend.security import TokenCipher
 
@@ -116,6 +116,11 @@ class StoryRepository(_Repository):
     ) -> Story | None:
         doc = self._collection.find_one({**self._query(key, site_id), "visible_to": user_id})
         return self._to_schema(doc) if doc else None
+
+    def site_for_user(self, key: str, user_id: int, site_id: str | None = None) -> str | None:
+        """The Jira site of the story that ``get_for_user`` returns."""
+        doc = self._collection.find_one({**self._query(key, site_id), "visible_to": user_id})
+        return doc["site_id"] if doc else None
 
     def list_for_user(self, user_id: int, site_id: str | None = None) -> list[Story]:
         query: Document = {"visible_to": user_id}
@@ -269,6 +274,32 @@ class ArtifactRepository(_Repository):
             f"Artifact {artifact.id} not found.",
         )
         return Artifact.model_validate(_with_id(doc))
+
+
+class DraftRepository(_Repository):
+    """Files written by a model, kept per Jira site and story."""
+
+    collection_name = DRAFTS
+
+    def add(self, draft: Draft) -> Draft:
+        doc = {
+            "_id": next_id(self._db, DRAFTS),
+            **draft.model_dump(exclude={"id", "created_at"}),
+            "created_at": utcnow(),
+        }
+        self._collection.insert_one(doc)
+        return Draft.model_validate(_with_id(doc))
+
+    def get(self, draft_id: int) -> Draft | None:
+        doc = self._collection.find_one({"_id": draft_id})
+        return Draft.model_validate(_with_id(doc)) if doc else None
+
+    def list(self, site_id: str, story_key: str) -> list[Draft]:
+        """Newest first."""
+        docs = self._collection.find({"site_id": site_id, "story_key": story_key}).sort(
+            "_id", DESCENDING
+        )
+        return [Draft.model_validate(_with_id(doc)) for doc in docs]
 
 
 class UserRepository(_Repository):

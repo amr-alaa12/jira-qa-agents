@@ -4,7 +4,8 @@ Every part of the system sends and receives data in these formats, so the
 parts fit together. To change one, ask Amr.
 
 Track independence: a tests brief never contains code and a code brief never
-contains tests. ``Brief`` has no field for the other track's output, and
+contains tests. ``Brief`` has no field for the other track's output
+(``previous_output`` is the track's own last file), and
 ``backend/designer.py`` cleans the feedback before it goes into a brief.
 """
 
@@ -46,9 +47,12 @@ class Brief(BaseModel):
 
     story_key: str
     track: Track
+    story_title: str = ""
+    story_description: str = ""
     acceptance_criteria: list[str] = Field(default_factory=list)
     interface_skeleton: str = ""
-    feedback: list[str] = Field(default_factory=list)
+    feedback: list[str] = Field(default_factory=list)  # oldest first
+    previous_output: str = ""  # this track's own file to fix; empty: write a new one
 
 
 class GeneratedOutput(BaseModel):

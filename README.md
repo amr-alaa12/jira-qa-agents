@@ -29,10 +29,11 @@ The system takes a Jira user story with acceptance criteria and generates the co
 | Folder | Contents |
 | :--- | :--- |
 | `backend/` | The API, the database code and the Designer (see below) |
+| `frontend/` | The Streamlit app. It reaches Jira, the database and Model B only through the backend |
+| `ai_models/` | Model B: its prompts and its server ([how to run it](ai_models/README.md)) |
 | `datasets/` | `scenarios/`: the 18 test scenarios used to check the pipeline |
 | `tests/` | Tests of the backend and the Designer |
-| `jira/` | Command-line Jira connector |
-| `generator/`, `model/`, `data/`, `app/`, `examples/` | The first prototype: requirement classifier, test case generator and Streamlit demo |
+| `prototype/` | The first prototype: requirement classifier, test case generator, dataset and command-line Jira connector |
 
 Main files in `backend/`:
 
@@ -43,10 +44,18 @@ Main files in `backend/`:
 | `heal_control.py` | Recommends the heal limit and decides heal or escalate |
 | `artifacts.py`, `evidence_report.py` | Save the tests, code, logs and reports under `storage/artifacts/` |
 | `story_runs.py` | Saves the status and heals of each run |
+| `jira_connector.py` | Reads stories from the signed-in user's Jira |
+| `model_gateway.py`, `model_b_generator.py` | Call the models; write code and tests with Model B |
 | `main.py`, `api/`, `auth.py` | FastAPI application, endpoints and Jira sign-in |
 | `db.py`, `models.py`, `repositories.py` | MongoDB access |
 
-The generators, Reviewer, Sandbox and Triage are passed to the Designer as parameters. They are fakes in the tests until the real ones are added.
+The generators, Reviewer, Sandbox and Triage are passed to the Designer as parameters. Model B's generator is real; the others are fakes in the tests until they are added. Until then the app shows Model B's files as drafts that have not been run or reviewed.
+
+```
+browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB
+                                        |-> Jira
+                                        |-> Model B server (GPU)
+```
 
 ## Getting Started
 
@@ -54,7 +63,10 @@ The generators, Reviewer, Sandbox and Triage are passed to the Designer as param
 pip install -r requirements.txt
 cp .env.example .env               # then fill in the values
 uvicorn backend.main:app --reload  # needs a running MongoDB
+streamlit run frontend/app.py      # in a second terminal
 ```
+
+Open http://localhost:8501 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
 
 Run the tests (no MongoDB or API keys needed):
 

@@ -59,6 +59,17 @@ class Settings:
 
     token_encryption_key: str = ""
 
+    # The Streamlit app: the login may send the browser back here.
+    frontend_url: str = "http://localhost:8501"
+
+    # Jira custom field with the acceptance criteria, e.g. customfield_10050.
+    # Empty: they are read from the description.
+    jira_ac_field: str = ""
+
+    # The Model B server (ai_models/server.py). Its key is read from
+    # MODEL_B_API_KEY by the model gateway.
+    model_b_url: str = ""
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_dotenv(ROOT_DIR / ".env")
@@ -79,6 +90,9 @@ class Settings:
                 env.get("JWT_EXPIRE_MINUTES", defaults.jwt_expire_minutes)
             ),
             token_encryption_key=env.get("TOKEN_ENCRYPTION_KEY", ""),
+            frontend_url=env.get("FRONTEND_URL", defaults.frontend_url).strip().rstrip("/"),
+            jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
+            model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
         )
 
 

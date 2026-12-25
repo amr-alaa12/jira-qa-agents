@@ -449,9 +449,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 users_router = APIRouter(prefix="/users", tags=["users"])
 
 
-def _is_safe_next(path: str | None) -> bool:
-    """Only same-site relative paths, so the login cannot be an open redirect."""
-    return bool(path) and path.startswith("/") and not path.startswith(("//", "/\\"))
+def _is_safe_next(path: str | None, settings: Settings) -> bool:
+    """Same-site relative paths or our own front end: never an open redirect."""
+    if not path:
+        return False
+    if settings.frontend_url and path.rstrip("/") == settings.frontend_url:
+        return True
+    return path.startswith("/") and not path.startswith(("//", "/\\"))
 
 
 def _cookie_secure(settings: Settings) -> bool:
@@ -463,15 +467,15 @@ def _cookie_secure(settings: Settings) -> bool:
     summary="Start Sign in with Atlassian",
     description=(
         "Open this in a browser. Each person signs in with their own Atlassian "
-        "account. Pass `next` (a path such as `/docs`) to come back to the app "
+        "account. Pass `next` (a path such as `/docs`, or FRONTEND_URL) to come back to the app "
         "signed in; without it, the callback returns the login token as JSON."
     ),
 )
 def atlassian_login(
     client: ClientDep, codec: JwtDep, settings: SettingsDep, next: str | None = None
 ) -> RedirectResponse:
-    if next is not None and not _is_safe_next(next):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "`next` must be a relative path.")
+    if next is not None and not _is_safe_next(next, settings):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "`next` must be a relative path or the front end.")
     nonce = secrets.token_urlsafe(32)
     claims = {"nonce": nonce} | ({"next": next} if next else {})
     state = codec.encode(claims, token_type="oauth_state", ttl=STATE_TTL)
@@ -538,7 +542,7 @@ def atlassian_callback(
 
     next_path = claims.get("next")
     response: Response
-    if _is_safe_next(next_path):
+    if _is_safe_next(next_path, settings):
         response = RedirectResponse(next_path, status.HTTP_303_SEE_OTHER)
     else:
         response = JSONResponse(

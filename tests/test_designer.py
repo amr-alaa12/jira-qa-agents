@@ -12,6 +12,7 @@ import sys
 import pytest
 
 from backend import artifacts
+from backend.api.stories import get_story_fetcher
 from backend.artifacts import list_artifacts
 from backend.designer import (
     AgentError,
@@ -23,6 +24,7 @@ from backend.designer import (
     select_best,
 )
 from backend.domain import Feedback
+from backend.main import app
 from backend.repositories import (
     ConfigRepository,
     FeedbackRepository,
@@ -42,6 +44,7 @@ from backend.schemas import (
 from backend.story_runs import StoryRunRepository
 from tests.conftest import auth_header
 from tests.scenarios import load_scenarios
+from tests.test_stories_api import fake_fetch_stories
 
 KEY = "KAN-1"
 
@@ -361,6 +364,15 @@ def test_briefs_never_contain_the_other_track(db):
     assert "Wrong." in feedback
 
 
+def test_a_heal_gets_only_its_own_previous_file(db):
+    world = World(db, sandbox=FakeSandbox(broken_until("code", 2)))
+    world.run()
+    first, second = world.code.briefs
+    assert first.previous_output == ""
+    assert second.previous_output.startswith("code v1")
+    assert second.story_title == "Cart total"
+
+
 def test_build_brief_drops_feedback_of_the_other_track():
     story = Story(key=KEY, title="t", acceptance_criteria=[" AC1 ", "", "AC2"])
     feedback = [
@@ -514,6 +526,7 @@ def test_an_escalated_story_saves_outputs_and_the_reason_but_no_report(db, artif
 # --------------------------------------------------------------------------- #
 def test_a_story_synced_through_the_api_can_be_verified(client, lead_token, db):
     """Task 1's login and Story API, then the Designer, on the same database."""
+    app.dependency_overrides[get_story_fetcher] = lambda: fake_fetch_stories
     sync = client.post(
         "/stories/sync", json={"project_key": "KAN"}, headers=auth_header(lead_token)
     ).json()

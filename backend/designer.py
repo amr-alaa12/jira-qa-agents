@@ -209,8 +209,13 @@ class Designer:
         candidates: dict[Track, list[GeneratedOutput]] = {}
         errors: dict[Track, list[str]] = {}
         for track in tracks:
+            previous = run.tests if track == "tests" else run.code
             brief = build_brief(
-                story, track, self._feedback.list(story.key, track), interface_skeleton
+                story,
+                track,
+                self._feedback.list(story.key, track),
+                interface_skeleton,
+                previous_output=previous.content if previous else "",
             )
             candidates[track], errors[track] = [], []
             for model in MODELS:
@@ -360,18 +365,25 @@ class Designer:
 # Track independence
 # --------------------------------------------------------------------------- #
 def build_brief(
-    story: Story, track: Track, feedback: Iterable[Feedback], interface_skeleton: str = ""
+    story: Story,
+    track: Track,
+    feedback: Iterable[Feedback],
+    interface_skeleton: str = "",
+    previous_output: str = "",
 ) -> Brief:
-    """The brief of one track: the story and that track's own feedback only.
+    """The brief of one track: the story and that track's own feedback and file.
 
-    This function never receives the other track's output, so it cannot leak.
+    ``previous_output`` must be the same track's last file, never the other's.
     """
     return Brief(
         story_key=story.key,
         track=track,
+        story_title=story.title,
+        story_description=story.description,
         acceptance_criteria=[c.strip() for c in story.acceptance_criteria if c.strip()],
         interface_skeleton=interface_skeleton,
         feedback=[item.text for item in feedback if item.track == track],
+        previous_output=previous_output,
     )
 
 
