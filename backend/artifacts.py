@@ -1,11 +1,13 @@
 """Artifact storage: the tests, code, logs and reports of each story.
 
-Files go under ``storage/artifacts/<story_key>/`` (not in git) and every file
-is recorded in the database, so it can be listed per story.
+Every file is saved in the database, so a link to it works on any server, and
+also under ``storage/artifacts/<story_key>/`` (not in git) if the disk is
+writable.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import get_args
@@ -16,6 +18,11 @@ from backend.repositories import ArtifactRepository
 from backend.settings import ROOT_DIR
 
 ARTIFACTS_DIR = ROOT_DIR / "storage" / "artifacts"
+
+logger = logging.getLogger(__name__)
+
+MAX_BYTES = 5_000_000  # one MongoDB document holds at most 16 MB
+_CUT = "\n[cut: this file was too long to save]\n"
 
 _DEFAULT_EXTENSIONS: dict[str, str] = {
     "tests": "py",
@@ -34,6 +41,7 @@ def save_artifact(
     content: str,
     *,
     extension: str | None = None,
+    site_id: str | None = None,
     repository: ArtifactRepository | None = None,
 ) -> Artifact:
     """Save ``content`` as a new file and record it. Never overwrites."""
@@ -44,16 +52,40 @@ def save_artifact(
         raise ValueError(f"Unsafe artifact name: {story_key!r} / {extension!r}")
     repository = repository or _repository()
 
-    folder = ARTIFACTS_DIR / story_key
-    folder.mkdir(parents=True, exist_ok=True)
-    path = _write_new_file(folder, kind, extension, content)
+    path = _save_on_disk(story_key, kind, extension, content)
     try:
         return repository.add(
-            Artifact(story_key=story_key, kind=kind, file_path=_stored_path(path))
+            Artifact(
+                site_id=site_id,
+                story_key=story_key,
+                kind=kind,
+                file_path=_stored_path(path) if path else "",
+                file_name=path.name if path else f"{kind}.{extension}",
+                content=_limited(content),
+            )
         )
     except Exception:
-        path.unlink(missing_ok=True)  # no file without a record
+        if path:
+            path.unlink(missing_ok=True)  # no file without a record
         raise
+
+
+def _save_on_disk(story_key: str, kind: str, extension: str, content: str) -> Path | None:
+    """``None`` if the disk cannot be written, as on Vercel."""
+    folder = ARTIFACTS_DIR / story_key
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        return _write_new_file(folder, kind, extension, content)
+    except OSError as exc:
+        logger.warning("Artifact kept in the database only: %s", exc)
+        return None
+
+
+def _limited(content: str) -> str:
+    data = content.encode("utf-8", errors="replace")
+    if len(data) <= MAX_BYTES:
+        return data.decode("utf-8")
+    return data[:MAX_BYTES].decode("utf-8", errors="ignore") + _CUT
 
 
 def list_artifacts(

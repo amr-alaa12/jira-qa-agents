@@ -37,6 +37,11 @@ def _with_id(doc: Document) -> Document:
     return {**doc, "id": doc["_id"]}
 
 
+def _story_query(story_key: str, site_id: str | None) -> Document:
+    """``site_id=None`` means "any site"."""
+    return {"story_key": story_key} | ({} if site_id is None else {"site_id": site_id})
+
+
 class _Repository:
     collection_name: str
 
@@ -189,9 +194,11 @@ class FeedbackRepository(_Repository):
         doc = self._collection.find_one({"_id": feedback_id})
         return Feedback.model_validate(_with_id(doc)) if doc else None
 
-    def list(self, story_key: str, track: str | None = None) -> list[Feedback]:
+    def list(
+        self, story_key: str, track: str | None = None, site_id: str | None = None
+    ) -> list[Feedback]:
         """Feedback history of a story, oldest first, optionally per track."""
-        query: Document = {"story_key": story_key}
+        query = _story_query(story_key, site_id)
         if track is not None:
             query["track"] = track
         docs = self._collection.find(query).sort("_id", ASCENDING)
@@ -217,8 +224,9 @@ class RunRepository(_Repository):
     def _to_schema(doc: Document) -> RunResult:
         return RunResult.model_validate(doc)
 
-    def add(self, result: RunResult) -> RunResult:
+    def add(self, result: RunResult, site_id: str | None = None) -> RunResult:
         doc = {
+            "site_id": site_id,
             "story_key": result.story_key,
             "run_number": result.run_number,
             **self._fields(result),
@@ -231,8 +239,10 @@ class RunRepository(_Repository):
         doc = self._collection.find_one({"story_key": story_key, "run_number": run_number})
         return self._to_schema(doc) if doc else None
 
-    def list(self, story_key: str) -> list[RunResult]:
-        docs = self._collection.find({"story_key": story_key}).sort("run_number", ASCENDING)
+    def list(self, story_key: str, site_id: str | None = None) -> list[RunResult]:
+        docs = self._collection.find(_story_query(story_key, site_id)).sort(
+            "run_number", ASCENDING
+        )
         return [self._to_schema(doc) for doc in docs]
 
     def update(self, result: RunResult) -> RunResult:
@@ -261,10 +271,17 @@ class ArtifactRepository(_Repository):
         return Artifact.model_validate(_with_id(doc)) if doc else None
 
     def list(self, story_key: str, kind: str | None = None) -> list[Artifact]:
+        """Oldest first, without the content of the files."""
         query: Document = {"story_key": story_key}
         if kind is not None:
             query["kind"] = kind
-        docs = self._collection.find(query).sort("_id", ASCENDING)
+        return self._find(query)
+
+    def list_by_ids(self, artifact_ids: list[int]) -> list[Artifact]:
+        return self._find({"_id": {"$in": artifact_ids}})
+
+    def _find(self, query: Document) -> list[Artifact]:
+        docs = self._collection.find(query, {"content": 0}).sort("_id", ASCENDING)
         return [Artifact.model_validate(_with_id(doc)) for doc in docs]
 
     def update(self, artifact: Artifact) -> Artifact:

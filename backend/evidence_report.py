@@ -26,16 +26,19 @@ def build_evidence_report(run: StoryRun) -> EvidenceReport:
 
 
 def save_evidence_report(
-    report: EvidenceReport, *, repository: ArtifactRepository | None = None
+    report: EvidenceReport,
+    *,
+    site_id: str | None = None,
+    repository: ArtifactRepository | None = None,
 ) -> tuple[Artifact, Artifact]:
     """Save the report as JSON (for the app) and Markdown (for people)."""
     as_json = save_artifact(
         report.story_key, "report", report.model_dump_json(indent=2),
-        extension="json", repository=repository,
+        extension="json", site_id=site_id, repository=repository,
     )
     as_markdown = save_artifact(
         report.story_key, "report", to_markdown(report),
-        extension="md", repository=repository,
+        extension="md", site_id=site_id, repository=repository,
     )
     return as_json, as_markdown
 

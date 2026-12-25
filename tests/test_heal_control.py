@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from backend.heal_control import decide, recommend_max_heals, track_to_heal
-from backend.schemas import Failure, Story, TriageResult
+from backend.schemas import Failure, HealRules, Story, TriageResult
 from tests.scenarios import load_scenarios
 
 # TC-009 and TC-017 are both Low priority with 2 points, but expect 2 and 1
@@ -52,6 +52,17 @@ def test_a_story_without_points_uses_the_default_setting():
     assert recommend_max_heals(_story(), default=4) == 4
     assert recommend_max_heals(_story(points=0), default=4) == 4
     assert recommend_max_heals(_story(priority="Highest"), default=4) == 2
+
+
+def test_the_rules_can_be_configured():
+    rules = HealRules(
+        by_points=[{"max_points": 2, "heals": 5}],
+        large_stories=9,
+        priority_caps=[{"priority": "Critical", "heals": 1}],
+    )
+    assert recommend_max_heals(_story(2), rules=rules) == 5
+    assert recommend_max_heals(_story(3, "Highest"), rules=rules) == 9
+    assert recommend_max_heals(_story(3, "critical"), rules=rules) == 1
 
 
 def test_heal_is_allowed_while_the_budget_lasts():

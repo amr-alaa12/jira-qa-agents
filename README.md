@@ -42,14 +42,23 @@ Main files in `backend/`:
 | `schemas.py` | The data formats shared by all parts |
 | `designer.py` | Takes one story through the whole pipeline |
 | `heal_control.py` | Recommends the heal limit and decides heal or escalate |
-| `artifacts.py`, `evidence_report.py` | Save the tests, code, logs and reports under `storage/artifacts/` |
+| `pipeline.py` | Connects the real generators, Reviewer, Sandbox and Triage to the Designer |
+| `approval.py` | What a human expert decides: approve or take over |
+| `jira_comments.py` | Reports the outcome of a run in Jira |
+| `artifacts.py`, `evidence_report.py` | Save the tests, code, logs and reports in MongoDB and under `storage/artifacts/` |
 | `story_runs.py` | Saves the status and heals of each run |
 | `jira_connector.py` | Reads stories from the signed-in user's Jira |
 | `model_gateway.py`, `model_b_generator.py` | Call the models; write code and tests with Model B |
 | `main.py`, `api/`, `auth.py` | FastAPI application, endpoints and Jira sign-in |
 | `db.py`, `models.py`, `repositories.py` | MongoDB access |
 
-The generators, Reviewer, Sandbox and Triage are passed to the Designer as parameters. Model B's generator is real; the others are fakes in the tests until they are added. Until then the app shows Model B's files as drafts that have not been run or reviewed.
+The generators, Reviewer, Sandbox and Triage are passed to the Designer as parameters. Model B's generator is real; the others are fakes in the tests until they are added in `pipeline.py`. Until then runs cannot start (the app says which part is missing), and Model B's files are shown as drafts that have not been run or reviewed.
+
+## Human Approval
+
+An administrator chooses the human experts with `PUT /users/{user_id}/role` (see http://localhost:8000/docs). The **Runs** section of a story shows its history and evidence. An expert can approve a run, reject it with feedback, or take over an escalated one. Details: [design](docs/design/human-approval-and-traceability.md).
+
+To report outcomes in Jira, add the `write:jira-work` permission in the Atlassian developer console, set `JIRA_COMMENTS=true` and sign in again. The links open only where the front end can be reached, so set `FRONTEND_URL` to its public address.
 
 ```
 browser -> frontend (Streamlit) -> backend (FastAPI) -> MongoDB

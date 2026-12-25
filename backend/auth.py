@@ -426,6 +426,7 @@ def require_role(*roles: Role) -> Callable[[User], User]:
 
 
 AdminUser = Annotated[User, Depends(require_role(Role.ADMIN))]
+ExpertUser = Annotated[User, Depends(require_role(Role.HUMAN_EXPERT, Role.ADMIN))]
 
 
 def get_jira_access(
@@ -453,7 +454,9 @@ def _is_safe_next(path: str | None, settings: Settings) -> bool:
     """Same-site relative paths or our own front end: never an open redirect."""
     if not path:
         return False
-    if settings.frontend_url and path.rstrip("/") == settings.frontend_url:
+    home = settings.frontend_url
+    # "/?..." keeps the page that a link from Jira opens.
+    if home and (path.rstrip("/") == home or path.startswith(f"{home}/?")):
         return True
     return path.startswith("/") and not path.startswith(("//", "/\\"))
 

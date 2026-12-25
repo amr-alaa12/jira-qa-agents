@@ -6,7 +6,9 @@ import pytest
 
 from backend import artifacts
 from backend.artifacts import list_artifacts, save_artifact
+from backend.db import get_database
 from backend.evidence_report import build_evidence_report, save_evidence_report, to_markdown
+from backend.repositories import ArtifactRepository
 from backend.schemas import (
     EvidenceReport,
     Failure,
@@ -31,6 +33,26 @@ def test_saves_the_file_and_records_it(artifacts_dir):
     assert saved.file_path == path.as_posix()
     [listed] = list_artifacts("KAN-1")
     assert (listed.id, listed.kind, listed.file_path) == (saved.id, "code", saved.file_path)
+
+
+def test_the_content_is_in_the_database_but_not_in_lists():
+    saved = save_artifact("KAN-1", "code", "x = 1", site_id="site")
+    stored = ArtifactRepository(get_database()).get(saved.id)
+    assert (stored.site_id, stored.file_name, stored.content) == ("site", "code_1.py", "x = 1")
+    assert list_artifacts("KAN-1")[0].content is None
+
+
+def test_a_read_only_disk_keeps_the_database_copy(tmp_path, monkeypatch):
+    blocked = tmp_path / "file"
+    blocked.write_text("not a folder")
+    monkeypatch.setattr(artifacts, "ARTIFACTS_DIR", blocked)
+    saved = save_artifact("KAN-1", "report", "# Report", extension="md")
+    assert (saved.file_path, saved.file_name, saved.content) == ("", "report.md", "# Report")
+
+
+def test_a_huge_file_is_cut(monkeypatch):
+    monkeypatch.setattr(artifacts, "MAX_BYTES", 5)
+    assert save_artifact("KAN-1", "log", "éééé").content == "éé" + artifacts._CUT
 
 
 def test_paths_inside_the_project_are_stored_relative(tmp_path, monkeypatch):

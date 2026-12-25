@@ -1,6 +1,6 @@
 """Streamlit front end. Run with: ``streamlit run frontend/app.py``.
 
-Stories, sign-in and Model B's drafts all go through the backend API, which
+Stories, sign-in, runs and Model B's drafts all go through the backend API, which
 keeps them in MongoDB. Only the prototype's test case generator runs here.
 """
 
@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -18,6 +19,8 @@ import streamlit as st  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 from frontend.api_client import ApiClient, ApiError  # noqa: E402
+from frontend.runs import show_runs  # noqa: E402
+from frontend.settings_page import show_settings  # noqa: E402
 from prototype.generator.core import generate_test_cases  # noqa: E402
 from prototype.model.train_and_predict import predict_category  # noqa: E402
 
@@ -25,6 +28,7 @@ load_dotenv(ROOT / ".env")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8501")
 SESSION_COOKIE = "qa_session"  # set by the backend at sign-in
+SECTIONS = ("Model B drafts", "Runs", "Test cases (prototype)")
 TRACKS = {"code": ("Code", "solution.py"), "tests": ("Tests", "test_solution.py")}
 
 
@@ -176,7 +180,9 @@ def main() -> None:
     css = (Path(__file__).parent / "styles.css").read_text(encoding="utf-8")
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     st.title("Jira QA Agents")
-    st.caption("Choose a Jira story, then let Model B draft its code and tests.")
+    st.caption("Choose a Jira story, let Model B draft its files, or verify it in a run.")
+    # A comment in Jira links to one run: ?site=...&story=...&run=...
+    link = {name: st.query_params.get(name) for name in ("site", "story", "run")}
 
     api = ApiClient(BACKEND_URL, st.context.cookies.get(SESSION_COOKIE))
     try:
@@ -186,14 +192,16 @@ def main() -> None:
             st.error(str(error))
             st.stop()
         st.info("Sign in with your Atlassian account to see your Jira stories.")
-        st.link_button("Sign in with Atlassian", api.login_url(FRONTEND_URL), type="primary")
+        query = urlencode({name: value for name, value in link.items() if value})
+        return_to = f"{FRONTEND_URL.rstrip('/')}/?{query}" if query else FRONTEND_URL
+        st.link_button("Sign in with Atlassian", api.login_url(return_to), type="primary")
         st.stop()
 
     with st.sidebar:
         st.write(f"Signed in as **{user['name']}**")
         sites = {site["id"]: site["name"] or site["url"] for site in user["jira_sites"]}
         site_ids = list(sites)
-        default = user["jira_site_id"]
+        default = link["site"] if link["site"] in sites else user["jira_site_id"]
         site_id = st.selectbox(
             "Jira site",
             site_ids,
@@ -209,6 +217,14 @@ def main() -> None:
             except ApiError as error:
                 st.error(str(error))
 
+        page = "Stories"
+        if user["role"] == "admin":
+            page = st.radio("Page", ["Stories", "Settings"])
+
+    if page == "Settings":
+        show_settings(api)
+        st.stop()
+
     try:
         stories = {story["key"]: story for story in api.stories(site_id)}
     except ApiError as error:
@@ -218,17 +234,31 @@ def main() -> None:
         st.info("No stories yet. Use **Sync stories from Jira** in the sidebar.")
         st.stop()
 
+    keys = list(stories)
+    if link["story"] and link["story"] not in stories:
+        st.warning(f"{link['story']} is not in your synced stories. Sync its project first.")
     chosen = st.selectbox(
-        "User story", list(stories), format_func=lambda k: f"{k} - {stories[k]['title']}"
+        "User story",
+        keys,
+        index=keys.index(link["story"]) if link["story"] in stories else 0,
+        format_func=lambda k: f"{k} - {stories[k]['title']}",
     )
     story = stories[chosen]
     show_story(story)
     st.divider()
-    model_b, test_cases = st.tabs(["Model B drafts", "Test cases (prototype)"])
-    with model_b:
-        show_model_b(api, story, site_id)
-    with test_cases:
+    section = st.segmented_control(
+        "Section",
+        SECTIONS,
+        default="Runs" if link["run"] else SECTIONS[0],
+        label_visibility="collapsed",
+    )
+    if section == "Runs":
+        linked = link["run"] if (link["site"], link["story"]) == (site_id, chosen) else None
+        show_runs(api, story, site_id, user, linked)
+    elif section == SECTIONS[2]:
         show_test_cases(story)
+    else:
+        show_model_b(api, story, site_id)
 
 
 main()

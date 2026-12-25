@@ -1,9 +1,9 @@
-"""The front end's only way to stories and drafts: the backend API."""
+"""The front end's only way to stories, drafts and runs: the backend API."""
 
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import requests
 
@@ -51,7 +51,44 @@ class ApiClient:
             timeout=MODEL_TIMEOUT,
         )
 
-    def _call(self, method: str, path: str, timeout: float = TIMEOUT, **kwargs: Any) -> Any:
+    def runs(self, story_key: str, site_id: str) -> list[dict[str, Any]]:
+        return self._call("GET", f"/stories/{story_key}/runs", params={"site_id": site_id})
+
+    def start_run(self, story_key: str, site_id: str, interface: str) -> dict[str, Any]:
+        return self._call(
+            "POST",
+            f"/stories/{story_key}/runs",
+            params={"site_id": site_id},
+            json={"interface_skeleton": interface},
+        )
+
+    def run(self, run_id: str) -> dict[str, Any]:
+        return self._call("GET", f"/runs/{quote(run_id, safe='')}")
+
+    def decide(self, run_id: str, action: str, **body: Any) -> dict[str, Any]:
+        """``action``: approve, reject, take-over or jira-comment."""
+        return self._call("POST", f"/runs/{run_id}/{action}", json=body or None)
+
+    def artifacts(self, run_id: str) -> list[dict[str, Any]]:
+        return self._call("GET", f"/runs/{run_id}/artifacts")
+
+    def artifact(self, run_id: str, artifact_id: int) -> str:
+        response = self._send("GET", f"/runs/{run_id}/artifacts/{artifact_id}")
+        response.encoding = "utf-8"
+        return response.text
+
+    def config(self) -> dict[str, Any]:
+        return self._call("GET", "/config")
+
+    def update_config(self, config: dict[str, Any]) -> dict[str, Any]:
+        return self._call("PUT", "/config", json=config)
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+        return self._send(method, path, **kwargs).json()
+
+    def _send(
+        self, method: str, path: str, timeout: float = TIMEOUT, **kwargs: Any
+    ) -> requests.Response:
         try:
             response = requests.request(
                 method, self._base_url + path, headers=self._headers, timeout=timeout, **kwargs
@@ -61,9 +98,20 @@ class ApiClient:
         except requests.RequestException:
             raise ApiError(f"Cannot reach the backend at {self._base_url}.") from None
         if response.ok:
-            return response.json()
+            return response
         try:
             detail = response.json()["detail"]
         except (ValueError, KeyError, TypeError):
             detail = f"The backend answered with status {response.status_code}."
-        raise ApiError(detail if isinstance(detail, str) else "Invalid input.", response.status_code)
+        raise ApiError(_readable(detail), response.status_code)
+
+
+def _readable(detail: Any) -> str:
+    """FastAPI describes invalid input as a list with one entry per problem."""
+    if isinstance(detail, str):
+        return detail
+    try:
+        problems = [error["msg"].removeprefix("Value error, ") for error in detail]
+    except (TypeError, KeyError, AttributeError):
+        problems = []
+    return "Invalid input. " + " ".join(dict.fromkeys(problems))

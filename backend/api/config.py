@@ -11,18 +11,23 @@ from pymongo.database import Database
 from backend.auth import AdminUser, CurrentUser
 from backend.db import get_database
 from backend.repositories import ConfigRepository
-from backend.schemas import Config
+from backend.schemas import Config, HealRules
 
 router = APIRouter(prefix="/config", tags=["config"])
 
 
 class ConfigUpdate(BaseModel):
-    """Request body for PUT /config; out-of-range values are rejected (422)."""
+    """Request body for PUT /config; out-of-range values are rejected (422).
 
-    threshold: float = Field(ge=0, le=1, description="Minimum score, 0 to 1.")
-    pass_runs: int = Field(ge=1, description="Test runs that must all pass.")
-    max_reruns: int = Field(ge=1, description="Re-runs allowed for environment errors.")
-    max_heals_default: int = Field(ge=1, description="Default heal limit per story.")
+    A setting that is left out keeps its saved value, so its default here is
+    never used.
+    """
+
+    threshold: float = Field(None, ge=0, le=1, description="Minimum score, 0 to 1.")
+    pass_runs: int = Field(None, ge=1, description="Test runs that must all pass.")
+    max_reruns: int = Field(None, ge=1, description="Re-runs allowed for environment errors.")
+    max_heals_default: int = Field(None, ge=1, description="Heal limit without story points.")
+    heal_rules: HealRules = Field(None, description="Heal limit from the size and priority.")
 
 
 def get_config_repository(
@@ -41,4 +46,5 @@ def read_config(_: CurrentUser, repo: ConfigRepoDep) -> Config:
 
 @router.put("", response_model=Config, summary="Change pipeline settings (admin)")
 def update_config(body: ConfigUpdate, _: AdminUser, repo: ConfigRepoDep) -> Config:
-    return repo.update(Config(**body.model_dump()))
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    return repo.update(repo.get().model_copy(update=changes))

@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Track = Literal["tests", "code"]
 ModelName = Literal["A", "B"]
@@ -27,6 +27,7 @@ StoryStatus = Literal[
     "awaiting_approval",
     "escalated",
     "passed",
+    "taken_over",
 ]
 
 
@@ -134,6 +135,70 @@ class HealDecision(BaseModel):
     escalate: bool = False
 
 
+class HealStep(BaseModel):
+    """Stories of up to ``max_points`` story points get ``heals`` heals."""
+
+    max_points: float = Field(gt=0)
+    heals: int = Field(ge=1)
+
+
+class PriorityCap(BaseModel):
+    """Stories with this Jira priority get at most ``heals`` heals."""
+
+    priority: str = Field(min_length=1, max_length=50)
+    heals: int = Field(ge=1)
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def _normalize(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class HealRules(BaseModel):
+    """How many heals a story gets: the smaller of a base and a cap.
+
+    Base, from the size: a bigger story has more places to go wrong, so it gets
+    more attempts. Cap, from the priority: the more critical the story, the
+    sooner a human should see it. Priorities that are not listed have no cap.
+
+    The defaults give the expected max_heals for 17 of the 18 cases in the
+    scenarios dataset. The exception is TC-017, which has the same priority and
+    points as TC-009 but a lower limit (see tests/test_heal_control.py).
+    """
+
+    by_points: list[HealStep] = Field(
+        default_factory=lambda: [
+            HealStep(max_points=1, heals=1),
+            HealStep(max_points=3, heals=2),
+            HealStep(max_points=5, heals=3),
+        ],
+        max_length=20,
+    )
+    large_stories: int = Field(default=4, ge=1, description="More points than the last step.")
+    priority_caps: list[PriorityCap] = Field(
+        default_factory=lambda: [
+            PriorityCap(priority="highest", heals=2),
+            PriorityCap(priority="high", heals=3),
+        ],
+        max_length=20,
+    )
+
+    @field_validator("by_points")
+    @classmethod
+    def _points_rise(cls, steps: list[HealStep]) -> list[HealStep]:
+        points = [step.max_points for step in steps]
+        if any(low >= high for low, high in zip(points, points[1:])):
+            raise ValueError("Each size step needs more story points than the one before it.")
+        return steps
+
+    @field_validator("priority_caps")
+    @classmethod
+    def _one_cap_each(cls, caps: list[PriorityCap]) -> list[PriorityCap]:
+        if len({cap.priority for cap in caps}) != len(caps):
+            raise ValueError("Each priority can have only one cap.")
+        return caps
+
+
 class Config(BaseModel):
     """Pipeline settings (Config API)."""
 
@@ -141,6 +206,7 @@ class Config(BaseModel):
     pass_runs: int
     max_reruns: int
     max_heals_default: int
+    heal_rules: HealRules = Field(default_factory=HealRules)
 
 
 class EvidenceReport(BaseModel):
@@ -155,11 +221,56 @@ class EvidenceReport(BaseModel):
     heals_used: int = 0
 
 
+class Person(BaseModel):
+    """Who did something, with their name at that time."""
+
+    id: int
+    name: str
+
+
+class Decision(BaseModel):
+    """What a human expert decided about a run."""
+
+    action: Literal["approved", "rejected", "taken_over"]
+    expert: Person | None = None
+    tracks: list[Track] = Field(default_factory=list)  # rejected: what to write again
+    feedback: str = ""  # rejected: why
+    at: datetime
+
+
+class TriageSummary(BaseModel):
+    test_name: str
+    category: TriageCategory
+    reason: str = ""
+
+
+class Attempt(BaseModel):
+    """One round of a run: the first one, or the one after a heal."""
+
+    number: int
+    tracks: list[Track]  # written in this round
+    scores: list[Score] = Field(default_factory=list)
+    run_numbers: list[int] = Field(default_factory=list)  # see StoryRun.run_results
+    triage: list[TriageSummary] = Field(default_factory=list)
+    feedback: dict[Track, str] = Field(default_factory=dict)  # why it was not enough
+
+
+class JiraComment(BaseModel):
+    """The comment that reports the outcome of a run in Jira."""
+
+    status: Literal["posting", "posted", "failed"]
+    error: str = ""
+    at: datetime
+
+
 class StoryRun(BaseModel):
     """The state of one verification of one story, saved after every step."""
 
     run_id: str
+    site_id: str | None = None  # the Jira site; None: started by a script
     story_key: str
+    interface_skeleton: str = ""
+    started_by: Person | None = None
     status: StoryStatus = "generating"
     status_history: list[StoryStatus] = Field(default_factory=list)
     heals_used: int = 0
@@ -171,7 +282,12 @@ class StoryRun(BaseModel):
     scores: list[Score] = Field(default_factory=list)
     run_results: list[RunResult] = Field(default_factory=list)
     triage_results: list[TriageResult] = Field(default_factory=list)
+    attempts: list[Attempt] = Field(default_factory=list)
     escalation_reason: str | None = None
+    decisions: list[Decision] = Field(default_factory=list)
+    artifact_ids: list[int] = Field(default_factory=list)
+    jira_comment: JiraComment | None = None
+    version: int = 0  # counts the saves, so that two people cannot overwrite each other
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

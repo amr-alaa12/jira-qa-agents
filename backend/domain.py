@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from backend.schemas import ModelName, Track
+from backend.schemas import Decision, JiraComment, ModelName, Person, StoryStatus, Track
 
 
 class Role(str, Enum):
@@ -58,6 +58,7 @@ class Feedback(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int | None = None
+    site_id: str | None = None
     story_key: str
     source: str
     track: Track | None = None
@@ -69,9 +70,12 @@ class Artifact(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int | None = None
+    site_id: str | None = None
     story_key: str
     kind: ArtifactKind
-    file_path: str
+    file_path: str  # empty when the server has no writable disk
+    file_name: str = ""
+    content: str | None = Field(default=None, repr=False)  # not loaded by ``list``
     created_at: datetime | None = None
 
 
@@ -102,6 +106,45 @@ class DraftRequest(BaseModel):
     )
     fix_draft_id: int | None = None
     feedback: str = Field(default="", max_length=10_000)
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class RunRequest(BaseModel):
+    interface_skeleton: Text = Field(
+        max_length=2000,
+        description="Signatures in solution.py, e.g. def shipping_fee(weight_kg):",
+    )
+
+
+class RunSummary(BaseModel):
+    """One line of a story's run history."""
+
+    run_id: str
+    status: StoryStatus
+    started_by: Person | None
+    heals_used: int
+    max_heals: int
+    decisions: list[Decision]
+    escalation_reason: str | None
+    jira_comment: JiraComment | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Rejection(BaseModel):
+    tracks: set[Track] = Field(min_length=1, description="What must be written again.")
+    feedback: Text = Field(max_length=10_000)
+
+
+class ArtifactInfo(BaseModel):
+    """An artifact without its content."""
+
+    id: int
+    kind: ArtifactKind
+    file_name: str
+    created_at: datetime
 
 
 class RoleUpdate(BaseModel):

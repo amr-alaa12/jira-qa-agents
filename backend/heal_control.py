@@ -2,43 +2,31 @@
 
 from __future__ import annotations
 
-from backend.schemas import HealDecision, Story, Track, TriageResult
-
-# recommend_max_heals = the smaller of a base (from size) and a cap (from
-# priority).
-#
-# Base: a bigger story has more places to go wrong, so it gets more attempts.
-# (largest number of story points, heals); more points than the last row: 4.
-_HEALS_BY_POINTS: tuple[tuple[float, int], ...] = ((1, 1), (3, 2), (5, 3))
-_HEALS_FOR_LARGE_STORIES = 4
-
-# Cap: the more critical the story, the sooner a human should see it.
-# Priorities that are not listed here (Medium, Low, ...) have no cap.
-_CAP_BY_PRIORITY: dict[str, int] = {"highest": 2, "high": 3}
-
-# Checked against the scenarios dataset: it gives the expected max_heals for
-# 17 of the 18 cases. The exception is TC-017, which has the same priority and
-# points as TC-009 but a lower limit (see tests/test_heal_control.py).
+from backend.schemas import HealDecision, HealRules, Story, Track, TriageResult
 
 DEFAULT_MAX_HEALS = 3
 
 
-def recommend_max_heals(story: Story, default: int = DEFAULT_MAX_HEALS) -> int:
+def recommend_max_heals(
+    story: Story, default: int = DEFAULT_MAX_HEALS, rules: HealRules | None = None
+) -> int:
     """Recommend a heal limit from the story's points and priority.
 
     ``default`` (the ``max_heals_default`` setting) is the base for a story
-    without story points. The team lead can still override the result.
+    without story points. ``rules`` is the ``heal_rules`` setting.
     """
+    rules = rules or HealRules()
     points = story.story_points
     if points is None or points <= 0:
         base = default
     else:
         base = next(
-            (heals for limit, heals in _HEALS_BY_POINTS if points <= limit),
-            _HEALS_FOR_LARGE_STORIES,
+            (step.heals for step in rules.by_points if points <= step.max_points),
+            rules.large_stories,
         )
-    cap = _CAP_BY_PRIORITY.get((story.priority or "").strip().lower())
-    return base if cap is None else min(base, cap)
+    priority = (story.priority or "").strip().lower()
+    caps = [cap.heals for cap in rules.priority_caps if cap.priority == priority]
+    return min([base, *caps])
 
 
 def decide(heals_used: int, max_heals: int, failed_track: Track) -> HealDecision:

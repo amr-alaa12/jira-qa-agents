@@ -55,6 +55,17 @@ def checked_site(user: User, site_id: str | None) -> str | None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
 
 
+def my_story(
+    key: str, user: User, stories: StoryRepository, site_id: str | None
+) -> tuple[Story, str]:
+    """The story and its site, or 404 if the user's Jira did not return it."""
+    site = stories.site_for_user(key, user.id, checked_site(user, site_id))
+    story = stories.get_for_user(key, user.id, site) if site else None
+    if story is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Story {key} not found.")
+    return story, site
+
+
 @router.post("/sync", response_model=SyncResponse, summary="Import stories from my Jira")
 def sync_stories(
     body: SyncRequest,

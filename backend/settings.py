@@ -21,6 +21,7 @@ ATLASSIAN_SCOPES = (
     "read:me",
     "offline_access",
 )
+JIRA_WRITE_SCOPE = "write:jira-work"
 
 
 def normalize_site_url(url: str) -> str:
@@ -70,11 +71,16 @@ class Settings:
     # MODEL_B_API_KEY by the model gateway.
     model_b_url: str = ""
 
+    # Report every outcome as a comment in Jira. Needs write:jira-work in the
+    # Atlassian developer console first: sign-in fails without it.
+    jira_comments: bool = False
+
     @classmethod
     def from_env(cls) -> "Settings":
         load_dotenv(ROOT_DIR / ".env")
         env = os.environ
         defaults = cls()
+        jira_comments = env.get("JIRA_COMMENTS", "").strip().lower() in ("1", "true", "yes", "on")
         return cls(
             mongodb_uri=env.get("MONGODB_URI", defaults.mongodb_uri),
             mongodb_db=env.get("MONGODB_DB", defaults.mongodb_db),
@@ -93,6 +99,10 @@ class Settings:
             frontend_url=env.get("FRONTEND_URL", defaults.frontend_url).strip().rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
+            jira_comments=jira_comments,
+            atlassian_scopes=(*ATLASSIAN_SCOPES, JIRA_WRITE_SCOPE)
+            if jira_comments
+            else ATLASSIAN_SCOPES,
         )
 
 

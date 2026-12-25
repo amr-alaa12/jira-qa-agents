@@ -17,15 +17,15 @@ p, label, .stCaption { color: var(--muted); line-height: 1.6; }
     box-shadow: 0 2px 8px rgba(32, 44, 59, 0.035);
 }
 [data-testid="stExpander"] summary { color: var(--ink); font-weight: 600; }
-[data-testid="stBaseButton-primary"], .stButton > button[kind="primary"] {
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"], .stButton > button[kind="primary"] {
     background: var(--accent) !important; border: 1px solid var(--accent) !important;
     color: #fff !important; border-radius: 10px !important; min-height: 2.8rem;
     font-weight: 600 !important; box-shadow: 0 2px 5px rgba(41, 75, 112, 0.16);
 }
-[data-testid="stBaseButton-primary"] *, .stButton > button[kind="primary"] * {
+[data-testid="stBaseButton-primary"] *, [data-testid="stBaseButton-primaryFormSubmit"] *, .stButton > button[kind="primary"] * {
     color: #ffffff !important;
 }
-[data-testid="stBaseButton-primary"]:hover, .stButton > button[kind="primary"]:hover {
+[data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover, .stButton > button[kind="primary"]:hover {
     background: var(--accent-hover) !important; border-color: var(--accent-hover) !important;
 }
 [data-testid="stBaseButton-secondary"], .stDownloadButton button {

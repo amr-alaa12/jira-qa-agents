@@ -9,14 +9,15 @@ users      {_id: int, atlassian_account_id, name, email, role, jira_site_id,
 stories    {_id: ObjectId, site_id: <Jira cloud ID>, key, project_key, title, description,
             acceptance_criteria: [str], priority, story_points, status,
             visible_to: [user id], imported_by_id, imported_at}
-feedback   {_id: int, story_key, source, track, text, created_at}
-runs       {_id: ObjectId, story_key, run_number, passed, environment_error,
+feedback   {_id: int, site_id, story_key, source, track, text, created_at}
+runs       {_id: ObjectId, site_id, story_key, run_number, passed, environment_error,
             failures: [{test_name, message, traceback}], log_path, created_at}
-artifacts  {_id: int, story_key, kind, file_path, created_at}
+artifacts  {_id: int, site_id, story_key, kind, file_path, file_name, content, created_at}
 drafts     {_id: int, site_id, story_key, track, model, content, interface_skeleton,
             feedback, fixed_from, created_by_id, created_at}
-story_runs {_id: run_id, story_key, status, ...}   (see story_runs.py)
-config     {_id: "config", threshold, pass_runs, max_reruns, max_heals_default}
+story_runs {_id: run_id, site_id, story_key, status, active_key, version, ...}
+            (see story_runs.py)
+config     {_id: "config", threshold, pass_runs, max_reruns, max_heals_default, heal_rules}
 counters   {_id: <collection name>, seq: int}   (auto-increment integer ids)
 """
 
@@ -32,6 +33,7 @@ FEEDBACK = "feedback"
 RUNS = "runs"
 ARTIFACTS = "artifacts"
 DRAFTS = "drafts"
+STORY_RUNS = "story_runs"
 CONFIG = "config"
 COUNTERS = "counters"
 
@@ -48,7 +50,15 @@ INDEXES: dict[str, list[IndexModel]] = {
     ],
     FEEDBACK: [IndexModel([("story_key", ASCENDING), ("_id", ASCENDING)])],
     RUNS: [
-        IndexModel([("story_key", ASCENDING), ("run_number", ASCENDING)], unique=True)
+        IndexModel(
+            [("site_id", ASCENDING), ("story_key", ASCENDING), ("run_number", ASCENDING)],
+            unique=True,
+        )
+    ],
+    STORY_RUNS: [
+        IndexModel([("site_id", ASCENDING), ("story_key", ASCENDING)]),
+        # Only unfinished runs have an active_key: one at a time per story.
+        IndexModel([("active_key", ASCENDING)], unique=True, sparse=True),
     ],
     ARTIFACTS: [IndexModel([("story_key", ASCENDING), ("kind", ASCENDING)])],
     DRAFTS: [IndexModel([("site_id", ASCENDING), ("story_key", ASCENDING)])],
@@ -57,6 +67,7 @@ INDEXES: dict[str, list[IndexModel]] = {
 # Indexes from earlier versions, dropped at start-up.
 OBSOLETE_INDEXES: dict[str, list[str]] = {
     STORIES: ["key_1"],  # stories were unique by key before they were per site
+    RUNS: ["story_key_1_run_number_1"],  # the same for sandbox runs
 }
 
 

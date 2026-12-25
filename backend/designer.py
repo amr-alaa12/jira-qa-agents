@@ -19,8 +19,9 @@ from typing import Protocol, get_args
 
 from pymongo.database import Database
 
+from backend.approval import approve, reject_decision, require_status
 from backend.artifacts import save_artifact
-from backend.domain import Feedback
+from backend.domain import Artifact, ArtifactKind, Feedback
 from backend.evidence_report import build_evidence_report, run_outcome, save_evidence_report
 from backend.heal_control import decide, recommend_max_heals, track_to_heal
 from backend.repositories import (
@@ -32,10 +33,12 @@ from backend.repositories import (
     StoryRepository,
 )
 from backend.schemas import (
+    Attempt,
     Brief,
     Failure,
     GeneratedOutput,
     ModelName,
+    Person,
     RunResult,
     Score,
     Story,
@@ -43,6 +46,7 @@ from backend.schemas import (
     StoryStatus,
     Track,
     TriageResult,
+    TriageSummary,
 )
 from backend.story_runs import StoryRunRepository
 
@@ -103,6 +107,13 @@ class MissingCriteriaError(ValueError):
     """The story has no acceptance criteria, so there is nothing to verify."""
 
 
+def require_criteria(story: Story) -> None:
+    if not any(criterion.strip() for criterion in story.acceptance_criteria):
+        raise MissingCriteriaError(
+            f"{story.key} has no acceptance criteria. Add them in Jira and sync again."
+        )
+
+
 class _Escalate(Exception):
     """Internal: stop the pipeline and hand the story to a human."""
 
@@ -145,34 +156,65 @@ class Designer:
     ) -> StoryRun:
         """Verify one story. Ends as ``awaiting_approval`` or ``escalated``.
 
+        See ``start`` for the parameters.
+        """
+        run = self.start(
+            story_key,
+            site_id=site_id,
+            interface_skeleton=interface_skeleton,
+            max_heals=max_heals,
+        )
+        return self.execute(run)
+
+    def start(
+        self,
+        story_key: str,
+        *,
+        site_id: str | None = None,
+        interface_skeleton: str = "",
+        max_heals: int | None = None,
+        started_by: Person | None = None,
+    ) -> StoryRun:
+        """Check the story and save a new run. ``execute`` does the work.
+
         ``interface_skeleton`` is the class and function signatures given to
         both tracks, so tests and code written separately fit together.
         ``max_heals`` overrides the recommended limit.
         """
-        story = self._stories.get(story_key, site_id)
-        if story is None:
-            raise NotFoundError(f"Story {story_key} not found.")
-        if not any(criterion.strip() for criterion in story.acceptance_criteria):
-            raise MissingCriteriaError(
-                f"{story_key} has no acceptance criteria. Add them in Jira and sync again."
-            )
-        config = self._config.get()
+        story = self._story(story_key, site_id)
         if max_heals is None:
-            max_heals = recommend_max_heals(story, config.max_heals_default)
-        run = StoryRun(run_id=uuid.uuid4().hex, story_key=story_key, max_heals=max_heals)
+            config = self._config.get()
+            max_heals = recommend_max_heals(story, config.max_heals_default, config.heal_rules)
+        return self._story_runs.save(
+            StoryRun(
+                run_id=uuid.uuid4().hex,
+                site_id=site_id,
+                story_key=story_key,
+                interface_skeleton=interface_skeleton,
+                started_by=started_by,
+                max_heals=max_heals,
+            )
+        )
 
+    def execute(self, run: StoryRun, tracks: Iterable[Track] = TRACKS) -> StoryRun:
+        """Write ``tracks``, then review, run and heal until the run ends.
+
+        Changes ``run`` itself and saves it after every step.
+        """
+        story = self._story(run.story_key, run.site_id)
+        config = self._config.get()
         try:
-            pending = list(TRACKS)
+            pending = list(tracks)
             while pending:
-                problems = self._generate_and_review(
-                    run, story, pending, interface_skeleton, config.threshold
-                )
+                attempt = Attempt(number=len(run.attempts) + 1, tracks=pending)
+                run.attempts.append(attempt)
+                problems = self._generate_and_review(run, story, pending, config.threshold)
                 source = "reviewer"
                 if not problems:
                     problems = self._execute(run, story, config.pass_runs, config.max_reruns)
                     source = "triage"
                 for track, text in problems.items():
-                    self._record_feedback(run, track, source, text, interface_skeleton)
+                    attempt.feedback[track] = self._record_feedback(run, track, source, text)
                 pending = self._heal(run, problems)
         except (_Escalate, AgentError) as reason:
             run.escalation_reason = str(reason)
@@ -180,20 +222,48 @@ class Designer:
             return self._set_status(run, "escalated")
 
         self._save_outputs(run)
-        save_evidence_report(build_evidence_report(run), repository=self._artifacts)
+        report = save_evidence_report(
+            build_evidence_report(run), site_id=run.site_id, repository=self._artifacts
+        )
+        self._remember(run, *report)
         return self._set_status(run, "awaiting_approval")
 
-    def approve(self, run_id: str) -> StoryRun:
-        """The human expert accepts the evidence: the story is passed.
+    def approve(self, run_id: str, expert: Person | None = None) -> StoryRun:
+        """The human expert accepts the evidence: the story is passed."""
+        return approve(self._story_runs, run_id, expert)
 
-        Rejecting with feedback is part of the human approval step (Round 2).
+    def reject(
+        self, run_id: str, expert: Person, tracks: Iterable[Track], feedback: str
+    ) -> tuple[StoryRun, list[Track]]:
+        """The human expert sends tracks back, which uses one heal for each.
+
+        Returns the run and the tracks to give to ``execute``; none if the run
+        escalated because it has too few heals left.
         """
-        run = self._story_runs.get(run_id)
-        if run is None:
-            raise NotFoundError(f"Run {run_id} not found.")
-        if run.status != "awaiting_approval":
-            raise ValueError(f"Only a story awaiting approval can pass, not {run.status!r}.")
-        return self._set_status(run, "passed")
+        wanted = set(tracks)
+        problems = {track: feedback.strip() for track in TRACKS if track in wanted}
+        if not problems or not feedback.strip():
+            raise ValueError("Choose what to write again and say why.")
+        run = require_status(self._story_runs, run_id, "awaiting_approval")
+        self._story(run.story_key, run.site_id)
+        run.decisions.append(reject_decision(expert, list(problems), feedback.strip()))
+        try:
+            # Saves the run, so a second decision at the same time stops here.
+            pending = self._heal(run, problems)
+        except _Escalate as reason:
+            run.escalation_reason = f"Rejected by the expert. {reason}"
+            self._set_status(run, "escalated")
+            pending = []
+        for track, text in problems.items():
+            self._record_feedback(run, track, "human_expert", text)
+        return run, pending
+
+    def _story(self, story_key: str, site_id: str | None) -> Story:
+        story = self._stories.get(story_key, site_id)
+        if story is None:
+            raise NotFoundError(f"Story {story_key} not found.")
+        require_criteria(story)
+        return story
 
     # -- generation and review -------------------------------------------- #
     def _generate_and_review(
@@ -201,7 +271,6 @@ class Designer:
         run: StoryRun,
         story: Story,
         tracks: Iterable[Track],
-        interface_skeleton: str,
         threshold: float,
     ) -> dict[Track, str]:
         """New T* and/or C*. Returns the feedback of each track that is too low."""
@@ -213,8 +282,8 @@ class Designer:
             brief = build_brief(
                 story,
                 track,
-                self._feedback.list(story.key, track),
-                interface_skeleton,
+                self._feedback.list(story.key, track, run.site_id),
+                run.interface_skeleton,
                 previous_output=previous.content if previous else "",
             )
             candidates[track], errors[track] = [], []
@@ -232,6 +301,7 @@ class Designer:
                 continue
             scored = [(self._reviewer.score(story, output), output) for output in outputs]
             run.scores.extend(score for score, _ in scored)
+            run.attempts[-1].scores.extend(score for score, _ in scored)
             score, best = select_best(scored)
             if track == "tests":
                 run.tests = best
@@ -267,7 +337,7 @@ class Designer:
             )
             broken = [result for result in results if result.environment_error]
             finished = [result for result in results if not result.environment_error]
-            run.triage_results.extend(_environment_result(result) for result in broken)
+            self._store_triage(run, [_environment_result(result) for result in broken])
             if len(finished) < pass_runs:
                 run.reruns_used += max(len(broken) - 1, 0)
                 raise _Escalate(
@@ -280,7 +350,7 @@ class Designer:
                 self._triage.classify(story, failure, tests, code, finished)
                 for failure in _distinct_failures(finished)
             ]
-            run.triage_results.extend(triaged)
+            self._store_triage(run, triaged)
             if not triaged:
                 return {}
             problems = _problems_by_track(triaged)
@@ -297,21 +367,32 @@ class Designer:
             reruns += 1
             run.reruns_used += 1
 
+    def _store_triage(self, run: StoryRun, results: list[TriageResult]) -> None:
+        run.triage_results.extend(results)
+        run.attempts[-1].triage.extend(
+            TriageSummary(
+                test_name=result.failure.test_name, category=result.category, reason=result.reason
+            )
+            for result in results
+        )
+
     def _store_runs(self, run: StoryRun, results: list[RunResult]) -> list[RunResult]:
         """Save the runs, numbered after the story's earlier ones.
 
         The Sandbox starts from run 1 every time it is called, but a story is
         run again after each heal and every saved run needs its own number.
         """
-        earlier = self._runs.list(run.story_key)
+        earlier = self._runs.list(run.story_key, run.site_id)
         number = earlier[-1].run_number if earlier else 0
         stored = [
             self._runs.add(
-                result.model_copy(update={"story_key": run.story_key, "run_number": number + i})
+                result.model_copy(update={"story_key": run.story_key, "run_number": number + i}),
+                run.site_id,
             )
             for i, result in enumerate(results, start=1)
         ]
         run.run_results.extend(stored)
+        run.attempts[-1].run_numbers.extend(result.run_number for result in stored)
         return stored
 
     # -- healing ----------------------------------------------------------- #
@@ -333,32 +414,42 @@ class Designer:
         self._set_status(run, "healing")
         return list(problems)
 
-    def _record_feedback(
-        self, run: StoryRun, track: Track, source: str, text: str, interface_skeleton: str
-    ) -> None:
+    def _record_feedback(self, run: StoryRun, track: Track, source: str, text: str) -> str:
+        """Save the feedback for the next brief of ``track``; returns it cleaned."""
         other = run.code if track == "tests" else run.tests
+        text = clean_feedback(text, other.content if other else "", run.interface_skeleton)
         self._feedback.add(
             Feedback(
+                site_id=run.site_id,
                 story_key=run.story_key,
                 source=source,
                 track=track,
-                text=clean_feedback(text, other.content if other else "", interface_skeleton),
+                text=text,
             )
         )
+        return text
 
     # -- state and outputs ------------------------------------------------- #
     def _set_status(self, run: StoryRun, status: StoryStatus) -> StoryRun:
-        run.status = status
-        run.status_history.append(status)
-        saved = self._story_runs.save(run)
-        run.created_at, run.updated_at = saved.created_at, saved.updated_at
-        return run
+        return self._story_runs.set_status(run, status)
 
     def _save_outputs(self, run: StoryRun) -> None:
         for kind, output in (("tests", run.tests), ("code", run.code)):
             if output is not None:
-                save_artifact(run.story_key, kind, output.content, repository=self._artifacts)
-        save_artifact(run.story_key, "log", run_log(run), repository=self._artifacts)
+                self._save_file(run, kind, output.content)
+        self._save_file(run, "log", run_log(run))
+
+    def _save_file(self, run: StoryRun, kind: ArtifactKind, content: str) -> None:
+        self._remember(
+            run,
+            save_artifact(
+                run.story_key, kind, content, site_id=run.site_id, repository=self._artifacts
+            ),
+        )
+
+    @staticmethod
+    def _remember(run: StoryRun, *artifacts: Artifact) -> None:
+        run.artifact_ids.extend(artifact.id for artifact in artifacts if artifact.id is not None)
 
 
 # --------------------------------------------------------------------------- #

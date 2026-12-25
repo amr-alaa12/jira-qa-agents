@@ -27,7 +27,7 @@ from backend.repositories import (
     StoryRepository,
     UserRepository,
 )
-from backend.schemas import Config, Failure, RunResult, Story
+from backend.schemas import Config, Failure, HealRules, RunResult, Story
 from backend.settings import parse_site_list
 from tests.conftest import (
     OTHER_SITE_ID,
@@ -577,7 +577,48 @@ def test_get_config_needs_login(client, lead_token):
 def test_admin_updates_config(client, admin_token):
     response = client.put("/config", json=VALID_CONFIG, headers=auth_header(admin_token))
     assert response.status_code == 200
-    assert client.get("/config", headers=auth_header(admin_token)).json() == VALID_CONFIG
+    assert client.get("/config", headers=auth_header(admin_token)).json() == {
+        **VALID_CONFIG,
+        "heal_rules": HealRules().model_dump(),
+    }
+
+
+def test_settings_left_out_keep_their_saved_value(client, admin_token):
+    headers = auth_header(admin_token)
+    rules = {
+        "by_points": [{"max_points": 2, "heals": 1}, {"max_points": 8, "heals": 5}],
+        "large_stories": 6,
+        "priority_caps": [{"priority": " Critical ", "heals": 1}],
+    }
+    assert client.put("/config", json={"heal_rules": rules}, headers=headers).status_code == 200
+    saved = client.put("/config", json={"pass_runs": 7}, headers=headers).json()
+    assert (saved["pass_runs"], saved["threshold"]) == (7, DEFAULT_CONFIG.threshold)
+    assert saved["heal_rules"]["by_points"] == rules["by_points"]
+    assert saved["heal_rules"]["priority_caps"] == [{"priority": "critical", "heals": 1}]
+
+
+def test_settings_saved_before_the_heal_rules_still_load(db):
+    db["config"].insert_one({"_id": "config", **VALID_CONFIG})
+    assert ConfigRepository(db).get().heal_rules == HealRules()
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"by_points": [{"max_points": 3, "heals": 1}, {"max_points": 3, "heals": 2}]},
+        {"by_points": [{"max_points": 0, "heals": 1}]},
+        {"by_points": [{"max_points": 1, "heals": 0}]},
+        {"large_stories": 0},
+        {"priority_caps": [{"priority": "High", "heals": 1}, {"priority": "high", "heals": 2}]},
+        {"priority_caps": [{"priority": "  ", "heals": 1}]},
+        None,
+    ],
+)
+def test_invalid_heal_rules_are_rejected(client, admin_token, rules):
+    response = client.put(
+        "/config", json={"heal_rules": rules}, headers=auth_header(admin_token)
+    )
+    assert response.status_code == 422
 
 
 def test_non_admin_cannot_update_config(client, lead_token):

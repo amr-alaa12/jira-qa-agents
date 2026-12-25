@@ -11,26 +11,29 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo.database import Database
 
-from backend.api.stories import SiteQuery, StoryRepoDep, checked_site
+from backend.api.stories import SiteQuery, StoryRepoDep, my_story
 from backend.auth import CurrentUser, SettingsDep
 from backend.db import get_database
-from backend.designer import AgentError, Generator, build_brief
-from backend.domain import Draft, DraftRequest, Feedback, User
-from backend.model_b_generator import ModelBGenerator
-from backend.model_gateway import ModelGateway, model_b_provider
-from backend.repositories import DraftRepository, StoryRepository
-from backend.schemas import Story
+from backend.designer import (
+    AgentError,
+    Generator,
+    MissingCriteriaError,
+    build_brief,
+    require_criteria,
+)
+from backend.domain import Draft, DraftRequest, Feedback
+from backend.pipeline import model_b_generator
+from backend.repositories import DraftRepository
 from backend.settings import ConfigurationError
 
 router = APIRouter(prefix="/stories/{key}/drafts", tags=["drafts"])
 
 
 def get_generator(settings: SettingsDep) -> Generator:
-    if not settings.model_b_url:
+    generator = model_b_generator(settings)
+    if generator is None:
         raise ConfigurationError("MODEL_B_URL is missing. Start the Model B server first.")
-    gateway = ModelGateway()
-    gateway.register("B", model_b_provider(settings.model_b_url))
-    return ModelBGenerator(gateway)
+    return generator
 
 
 def get_draft_repository(db: Annotated[Database, Depends(get_database)]) -> DraftRepository:
@@ -38,17 +41,6 @@ def get_draft_repository(db: Annotated[Database, Depends(get_database)]) -> Draf
 
 
 DraftRepoDep = Annotated[DraftRepository, Depends(get_draft_repository)]
-
-
-def _my_story(
-    key: str, user: User, stories: StoryRepository, site_id: str | None
-) -> tuple[Story, str]:
-    """The story and its site, or 404 if the user's Jira did not return it."""
-    site = stories.site_for_user(key, user.id, checked_site(user, site_id))
-    story = stories.get_for_user(key, user.id, site) if site else None
-    if story is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Story {key} not found.")
-    return story, site
 
 
 @router.get("", response_model=list[Draft], summary="Drafts of a story, newest first")
@@ -59,7 +51,7 @@ def list_drafts(
     drafts: DraftRepoDep,
     site_id: SiteQuery = None,
 ) -> list[Draft]:
-    _, site = _my_story(key, user, stories, site_id)
+    _, site = my_story(key, user, stories, site_id)
     return drafts.list(site, key)
 
 
@@ -78,12 +70,11 @@ def create_draft(
     generator: Annotated[Generator, Depends(get_generator)],
     site_id: SiteQuery = None,
 ) -> Draft:
-    story, site = _my_story(key, user, stories, site_id)
-    if not any(criterion.strip() for criterion in story.acceptance_criteria):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"{key} has no acceptance criteria. Add them in Jira and sync again.",
-        )
+    story, site = my_story(key, user, stories, site_id)
+    try:
+        require_criteria(story)
+    except MissingCriteriaError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
 
     previous = ""
     feedback = body.feedback.strip()
