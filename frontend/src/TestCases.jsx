@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "./api.js";
 import { download } from "./format.js";
 import { useAction } from "./hooks.js";
-import { Button, Notice, Problem } from "./ui.jsx";
+import { Button, Fold, Problem, Rows } from "./ui.jsx";
 
 export default function TestCases({ story, site }) {
   const [cases, setCases] = useState(null);
@@ -36,15 +36,14 @@ export default function TestCases({ story, site }) {
         )}
       </div>
       <Problem error={error} />
-      {!cases && !error && <Notice>No test cases yet.</Notice>}
-      {cases && (
+            {cases && (
         <>
-          <h2 className="text-lg font-bold">{cases.length} test cases</h2>
-          <div className="divide-y divide-line rounded-md border border-line bg-white">
+          <h2 className="arrive text-lg font-bold">{cases.length} test cases</h2>
+          <Rows>
             {cases.map((item) => (
               <Case key={item.id} item={item} />
             ))}
-          </div>
+          </Rows>
         </>
       )}
     </div>
@@ -52,13 +51,16 @@ export default function TestCases({ story, site }) {
 }
 
 const Case = ({ item }) => (
-  <details className="group">
-    <summary className="flex flex-wrap items-baseline gap-x-3 px-4 py-3 hover:bg-canvas">
-      <span className="font-mono text-[13px] text-accent">{item.id}</span>
-      <span className="min-w-0 flex-1 basis-60 font-semibold">{item.title}</span>
-      <span className="text-sm text-muted">{item.type}</span>
-    </summary>
-    <div className="grid gap-4 px-4 pt-1 pb-5 sm:grid-cols-2">
+  <Fold
+    summary={
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+        <span className="text-sm text-muted tabular-nums">{item.id}</span>
+        <span className="min-w-0 flex-1 basis-52 font-semibold">{item.title}</span>
+        <span className="text-sm text-muted">{item.type}</span>
+      </span>
+    }
+  >
+    <div className="grid gap-4 sm:grid-cols-2">
       <Part title="Input">{item.input || "Not provided"}</Part>
       <Part title="Expected output">{item.expected || "Not provided"}</Part>
       <div className="sm:col-span-2">
@@ -70,7 +72,7 @@ const Case = ({ item }) => (
         </ol>
       </div>
     </div>
-  </details>
+  </Fold>
 );
 
 const Part = ({ title, children }) => (
