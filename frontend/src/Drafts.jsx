@@ -1,28 +1,28 @@
 import { useState } from "react";
 import { api } from "./api.js";
 import { time, TRACKS } from "./format.js";
-import { useAction, useLoad } from "./hooks.js";
-import { Button, CodeBlock, Field, Loading, Notice, Problem, Tabs } from "./ui.jsx";
+import { useAction } from "./hooks.js";
+import { Button, CodeBlock, Field, Interface, Notice, Problem, Tabs } from "./ui.jsx";
 
 const TRACK_NAMES = Object.fromEntries(Object.entries(TRACKS).map(([key, { label }]) => [key, label]));
 
-export default function Drafts({ story, site, connections }) {
-  const { data: drafts, error, loading, reload } = useLoad(() => api.drafts(story.key, site), []);
-  const [typed, setTyped] = useState(null);
+/** The files that one model wrote for a story. `model` is A or B; `all` holds the drafts of both, and
+ * `typed` the interface, which both models share. */
+export default function Drafts({ story, site, model, running, all, reload, typed, onType }) {
+  const drafts = all.filter((draft) => draft.model === model);
   const [track, setTrack] = useState("code");
   const [chosen, setChosen] = useState({});
+  const [fresh, setFresh] = useState(null); // the draft that was written just now
   const { busy, error: problem, act } = useAction();
 
-  if (loading) return <Loading>Loading drafts</Loading>;
-  if (!drafts) return <Problem error={error} />;
-
-  const skeleton = typed ?? drafts[0]?.interface_skeleton ?? "";
+  const skeleton = typed ?? all[0]?.interface_skeleton ?? api.example?.(story.key) ?? "";
   const ready = Boolean(skeleton.trim() && story.acceptance_criteria.length);
   const write = (name, body) =>
     act(name, async () => {
-      const draft = await api.createDraft(story.key, site, body);
+      const draft = await api.createDraft(story.key, site, { ...body, ...(model !== "B" && { model }) });
       await reload();
       setTrack(draft.track);
+      setFresh(draft.id);
       setChosen((old) => ({ ...old, [draft.track]: draft.id }));
       return draft;
     });
@@ -32,24 +32,10 @@ export default function Drafts({ story, site, connections }) {
   return (
     <div className="space-y-6">
       <div className="space-y-4">
-        <Field
-          label="Interface in solution.py"
-          hint="The function or class to write. The code and the tests are written separately, so both need the same names."
-        >
-          {(props) => (
-            <input
-              {...props}
-              className={`${props.className} font-mono`}
-              maxLength={2000}
-              placeholder="def shipping_fee(weight_kg):"
-              value={skeleton}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          )}
-        </Field>
-        {connections?.model_b_ready === false && (
+        <Interface value={skeleton} onChange={onType} />
+        {running === false && (
           <Notice tone="warn">
-            Model B is not running, so it cannot write now. Start it on Colab, then ask an
+            Model {model} is not running, so it cannot write now. Start its server, then ask an
             administrator to connect it in Settings.
           </Notice>
         )}
@@ -66,16 +52,16 @@ export default function Drafts({ story, site, connections }) {
             </Button>
           ))}
         </div>
-        {busy && <Notice>Model B is writing. This can take a few minutes, so keep this page open.</Notice>}
-        <Problem error={problem ?? error} />
+        {busy && <Notice>Model {model} is writing. This can take a few minutes, so keep this page open.</Notice>}
+        <Problem error={problem} />
       </div>
 
       {drafts.length === 0 ? (
-        <Notice>No drafts yet. Enter the interface, then write the code or the tests.</Notice>
+        <p className="text-muted">No drafts yet. Enter the interface, then write the code or the tests.</p>
       ) : (
         <div className="space-y-4">
           <Notice tone="warn">
-            Drafts have not been run or reviewed. Check them before you use them.
+            Drafts are not part of a run. Score and test them here, or check them yourself.
           </Notice>
           <Tabs label="File" options={TRACK_NAMES} value={track} onChange={setTrack} />
           {draft ? (
@@ -99,7 +85,15 @@ export default function Drafts({ story, site, connections }) {
               {!draft.is_valid_python && (
                 <Notice tone="bad">This draft is not valid Python. It may have been cut off.</Notice>
               )}
-              <CodeBlock name={TRACKS[track].file} content={draft.content} />
+              {draft.feedback && (
+                <p className="max-w-prose whitespace-pre-line text-muted">Asked to fix: {draft.feedback}</p>
+              )}
+              <CodeBlock
+                key={`file-${draft.id}`}
+                name={TRACKS[track].file}
+                content={draft.content}
+                fresh={draft.id === fresh}
+              />
               <Fix key={draft.id} draft={draft} busy={busy} write={write} />
             </>
           ) : (
@@ -124,7 +118,7 @@ function Fix({ draft, busy, write }) {
   };
   return (
     <form onSubmit={submit} className="space-y-3">
-      <Field label="What should Model B fix?">
+      <Field label={`What should Model ${draft.model} fix?`}>
         {(props) => (
           <textarea
             {...props}

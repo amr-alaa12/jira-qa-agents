@@ -97,6 +97,32 @@ Each push to `main` updates the site. Each push to another branch gets a preview
 
 **Model B:** start it on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
+To show the app without Jira, a database or models, choose **Open the demo** on the first page (or open `/?demo=1`). It starts with an empty database, and a guide explains each step from the sign-in to the approval. A run waits for **Next step**. The sample data is in `frontend/src/demoStories.js`; a reload starts the demo again.
+
+### Finishing the backend
+
+The front end already has a screen for every step of the pipeline. When the Reviewer and the Triage are returned from `get_parts` in `backend/pipeline.py`, **Settings** shows them as connected, the warning on **Runs** goes away and runs can start. Nothing in `frontend/` has to change, as long as these stay as they are:
+
+- **The API paths** in `frontend/src/api.js` and **the field names** in `backend/schemas.py` and `backend/domain.py`. New fields do no harm. A new status, cause or role is shown by its own name.
+- **Sandbox:** mark a run that the environment stopped with `environment_error=True`. It is then shown as such, not as a failed test. Put the test's name, message and traceback in `failures`.
+- **Triage:** set `culprit_track` for a flaky test, or the run goes to a human.
+- **Errors:** raise `HTTPException` with a sentence in `detail`. The page shows that sentence as it is.
+- **Models:** the names under **Settings > Models** are saved in `Config.models`. A part must read its name from there before a change has an effect.
+
+**Models**, on each story, lets a person use one part at a time: write a file with Model A or Model B, score it, test it, find the cause of a failure. Only Model B has an API for this now. The front end reads `/openapi.json`, shows "The backend for this is not done yet" for every path that is missing, and turns the screen on when the path exists. These paths are a proposal; a different one has to be changed in `frontend/src/api.js` and `frontend/src/parts.js`.
+
+| Screen | Request | Body | Answer |
+| --- | --- | --- | --- |
+| Model A | `POST /stories/{key}/drafts` | `DraftRequest` with a new field `model` (`"A"` or `"B"`, default `"B"`) | `DraftAnswer` |
+| Reviewer | `POST /stories/{key}/score` | `draft_id` | `Score` |
+| Sandbox | `POST /stories/{key}/test-runs` | `code_draft_id`, `tests_draft_id` | list of `RunResult` |
+| Triage | `POST /stories/{key}/triage` | `code_draft_id`, `tests_draft_id`, `run_results` | list of `TriageResult` |
+| Settings, connect a model | `PUT` and `DELETE /connections/model-a`, `/connections/reviewer`, `/connections/triage` | `url`, `api_key`, as for Model B | none |
+
+The story paths take `?site_id=` like the others. `GET /connections` can also return `model_a_ready` and `model_a_saved` (the same for `reviewer` and `triage`), as it does for Model B. A run does not need any of these paths.
+
+The front end expects the backend at `http://localhost:8000`. To use another address, set `BACKEND_URL` before `npm run dev`.
+
 Run the tests (no MongoDB or API keys needed):
 
 ```bash

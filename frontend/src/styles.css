@@ -1,24 +1,66 @@
 @import "tailwindcss";
 
+/*
+ * Overprint: the tests are printed in yellow and the code in blue, and where both inks lie on the
+ * same spot they make green. Yellow x blue = green is real multiplication here (mix-blend-mode).
+ */
 @theme {
-  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Mona Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --color-ink: #202c3b;
-  --color-muted: #56657a;
-  --color-line: #dbe2eb;
-  --color-canvas: #f4f6f9;
-  --color-accent: #2459a6;
-  --color-accent-dark: #194785;
-  --color-accent-soft: #e6eefa;
-  --color-good: #1c6b48;
-  --color-good-soft: #e2f3ea;
-  --color-warn: #7d5200;
-  --color-warn-soft: #fcf0d6;
-  --color-bad: #a32c2c;
-  --color-bad-soft: #fbe6e5;
+
+  /* The inks: the same in both themes. */
+  --color-yellow: #ffe14d;
+  --color-blue: #3d9bff;
+  --color-both: #3d894d;
+  --color-navy: #14213d;
+  --color-navy-line: #34456b;
+  --color-navy-muted: #b0bdd6;
+
+  --color-ink: light-dark(#14213d, #eef3fc);
+  --color-muted: light-dark(#53617c, #a5b3cd);
+  --color-line: light-dark(#d9e0ec, #2c3b5a);
+  --color-canvas: light-dark(#f2f5fa, #0d1628);
+  --color-surface: light-dark(#ffffff, #16223a);
+  --color-action: light-dark(#14213d, #eef3fc);
+  --color-action-ink: light-dark(#ffffff, #14213d);
+  --color-action-dark: light-dark(#2a3b63, #ffffff);
+
+  --color-chosen: light-dark(#14213d, #2f4370);
+
+  --color-code: light-dark(#1767d8, #6db3ff);
+  --color-tests: light-dark(#f0c400, #ffdf45);
+  --color-good: light-dark(#23733a, #7fd693);
+  --color-good-soft: light-dark(#e0f3e4, #17372a);
+  --color-warn: light-dark(#8c4210, #ffb98a);
+  --color-warn-soft: light-dark(#fbe9dd, #3c2720);
+  --color-bad: light-dark(#b3213f, #ff93a6);
+  --color-bad-soft: light-dark(#fbe5e9, #40202f);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* From the first page into the demo and back. */
+@view-transition {
+  navigation: auto;
+}
+.theme-change::view-transition-old(root),
+.theme-change::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  h1,
+  h2 {
+    font-stretch: 112%;
+  }
   body {
     @apply bg-canvas text-ink antialiased;
   }
@@ -28,13 +70,160 @@
     cursor: pointer;
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-code);
     outline-offset: 2px;
+  }
+  .on-navy :focus-visible {
+    outline-color: var(--color-yellow);
+  }
+  li::marker {
+    font-variant-numeric: normal;
+  }
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
   }
 }
 
+@layer components {
+  .control {
+    @apply w-full rounded-md border border-line bg-surface px-3 py-2 text-[15px] text-ink placeholder:text-muted/80;
+    transition: border-color 150ms ease;
+  }
+  .control:hover {
+    border-color: var(--color-muted);
+  }
+
+  /* Feedback on press. */
+  .press {
+    transition:
+      transform 140ms var(--ease-out),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Content that arrives after loading, so that it does not jump in. */
+  .arrive {
+    animation: arrive 260ms var(--ease-out) both;
+  }
+
+  .skeleton {
+    background: var(--color-line);
+    animation: breathe 1.4s ease-in-out infinite alternate;
+  }
+
+  /* The accordion: the row of the grid grows, because a height of "auto" cannot. */
+  .fold::details-content {
+    block-size: 0;
+    overflow: hidden;
+    transition:
+      block-size 220ms var(--ease-out),
+      content-visibility 220ms allow-discrete;
+  }
+  .fold[open]::details-content {
+    block-size: auto;
+  }
+  .fold {
+    interpolate-size: allow-keywords;
+  }
+  .fold > summary .chevron {
+    transition: transform 200ms var(--ease-out);
+  }
+  .fold[open] > summary .chevron {
+    transform: rotate(90deg);
+  }
+
+  /* Work moving along a line of the pipeline. */
+  .flow {
+    stroke-dasharray: 2 14;
+    animation: flow 700ms linear infinite;
+  }
+  /* Lines of a file, written one after the other. */
+  .written > * {
+    display: block;
+    animation: write 420ms var(--ease-out) both;
+    animation-delay: calc(var(--line) * 28ms);
+  }
+
+  .halo {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: halo 1.6s var(--ease-out) infinite;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes write {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes breathe {
+  from {
+    opacity: 0.45;
+  }
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+@keyframes halo {
+  from {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Fewer and gentler: nothing travels, but changes still fade. */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  .arrive,
+  .written > * {
+    animation-name: fade;
+    animation-delay: 0ms;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
     animation: none !important;
+  }
+  .flow,
+  .halo,
+  .skeleton {
+    animation: none;
+  }
+  .halo {
+    opacity: 0.25;
+  }
+  .press:active:not(:disabled) {
+    transform: none;
+  }
+  .fold::details-content,
+  .fold > summary .chevron {
+    transition: none;
   }
 }
