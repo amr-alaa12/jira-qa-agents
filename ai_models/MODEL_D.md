@@ -1,3 +1,15 @@
+# Model D on Google Colab
+
+[Open Run_Model_D.ipynb](https://colab.research.google.com/github/amr-alaa12/jira-qa-agents/blob/main/ai_models/Run_Model_D.ipynb) in a dedicated runtime. Use the shared Drive checkpoint and a separate ngrok endpoint from Model B. Do not put the weights or credentials in Git.
+
+1. Add a shortcut to the shared model_d folder in My Drive.
+2. Generate a secret locally with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Save it as `MODEL_D_API_KEY` in Colab Secrets and your backend environment. Add `NGROK_AUTHTOKEN` to Colab Secrets only. Grant notebook access to both secrets.
+3. Run all cells. The notebook loads the model on CUDA when available or CPU otherwise. It checks an authenticated prediction locally and through the tunnel before printing the URL.
+4. Set `MODEL_D_URL` on the backend to the printed HTTPS origin without a path. Restart the API or redeploy if hosted. Keep Colab running. Update the URL if it changes. Only use endpoints controlled by your team. Requests contain formatted excerpts from the story, logs, code and tests.
+5. A configured URL takes precedence over `MODEL_D_PATH`. Clear the URL to use local weights again. A missing key or invalid endpoint disables remote triage. A failed request escalates the run. The connections view shows configuration, not a live readiness check.
+
+The server accepts bearer-authenticated GET /health and POST /v1/triage. The backend formats the evidence into a single text field. The server returns label and confidence. Thresholds, track selection and healing stay in the backend. This setup covers Model D only.
+
 # Model D local setup
 
 The backend can run the team's four-class ModernBERT classifier locally. The API works without the optional dependencies, but verification requires all pipeline parts. The reviewer (Model C) is still unconfigured in this checkout.

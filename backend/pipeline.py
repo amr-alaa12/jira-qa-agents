@@ -75,7 +75,7 @@ def get_parts(settings: ConnectedSettings) -> Parts:
         code_generator=generator,
         # reviewer=...  Model C
         sandbox=SandboxRunner(),
-        triage=model_d(settings.model_d_path),
+        triage=model_d(settings.model_d_path, settings.model_d_url, settings.model_d_api_key),
     )
 
 

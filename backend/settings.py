@@ -70,6 +70,8 @@ class Settings:
 
     # Optional local ModernBERT checkpoint, relative to the repository root.
     model_d_path: str = ""
+    model_d_url: str = ""
+    model_d_api_key: str = field(default="", repr=False)
 
     # The Model B server (ai_models/server.py). An address saved in the app's
     # Settings comes first (see pipeline.py).
@@ -104,6 +106,8 @@ class Settings:
             frontend_url=(env.get("FRONTEND_URL", "").strip() or _default_frontend_url()).rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
             jira_story_points_field=env.get("JIRA_STORY_POINTS_FIELD", "").strip(),
+            model_d_url=env.get("MODEL_D_URL", "").strip().rstrip("/"),
+            model_d_api_key=env.get("MODEL_D_API_KEY", "").strip(),
             model_d_path=env.get("MODEL_D_PATH", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
             model_b_api_key=env.get("MODEL_B_API_KEY", "").strip(),

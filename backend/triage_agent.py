@@ -1,10 +1,14 @@
-"""Offline adapter for the team's four-class ModernBERT checkpoint."""
+"""Local or remote adapter for the team's four-class ModernBERT checkpoint."""
 
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
-from threading import Lock
+from urllib.parse import urlsplit
 
+import httpx
+from pydantic import BaseModel, Field
+
+from ai_models.model_d import ModelD
 from backend.designer import AgentError
 from backend.schemas import Failure, RunResult, Story, TriageResult
 from backend.settings import ROOT_DIR
@@ -19,8 +23,25 @@ REASONS = {
 
 
 @lru_cache(maxsize=1)
-def model_d(path: str):
+def model_d(path: str, url: str = "", key: str = ""):
     """An unconfigured worker still starts without the optional ML dependencies."""
+    if url:
+        try:
+            parsed = urlsplit(url)
+            local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                not key
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.query
+                or parsed.fragment
+                or parsed.path not in ("", "/")
+                or not (parsed.scheme == "https" or (local and parsed.scheme == "http"))
+            ):
+                return None
+            return RemoteTriageAgent(url.rstrip("/"), key)
+        except ValueError:
+            return None
     if not path:
         return None
     if find_spec("torch") is None or find_spec("transformers") is None:
@@ -39,34 +60,10 @@ def model_d(path: str):
 
 class TriageAgent:
     def __init__(self, folder: Path):
-        self.folder = folder
-        self._lock = Lock()
-        self._model = None
+        self._local = ModelD(folder)
 
     def _predict(self, text: str):
-        import torch
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-        with self._lock, torch.inference_mode():
-            if self._model is None:
-                self._tokenizer = AutoTokenizer.from_pretrained(
-                    self.folder, local_files_only=True
-                )
-                model = AutoModelForSequenceClassification.from_pretrained(
-                    self.folder, local_files_only=True, use_safetensors=True
-                )
-                if model.config.id2label != dict(enumerate(LABELS)):
-                    raise AgentError("Unexpected Model D label mapping.")
-                self._model = model.eval()
-            inputs = self._tokenizer(
-                text, truncation=True, max_length=1024, return_tensors="pt"
-            )
-            inputs.pop("token_type_ids", None)
-            scores = self._model(**inputs).logits.float().softmax(-1)[0]
-            confidence = scores.max().item()
-            if not 0 <= confidence <= 1:
-                raise AgentError("Model D returned invalid probabilities.")
-            return LABELS[scores.argmax().item()], confidence
+        return self._local.predict(text)
 
     def classify(
         self,
@@ -101,7 +98,7 @@ class TriageAgent:
             raise
         except Exception as exc:
             raise AgentError(
-                "Model D inference failed. Check the local checkpoint and dependencies."
+                "Model D inference failed. Check the configured worker and dependencies."
             ) from exc
         return TriageResult(
             failure=failure,
@@ -111,3 +108,33 @@ class TriageAgent:
             reason=REASONS[label],
             needs_human=confidence < 0.80,
         )
+
+
+class Prediction(BaseModel):
+    label: str
+    confidence: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
+
+
+class RemoteTriageAgent(TriageAgent):
+    def __init__(self, url: str, key: str):
+        self._endpoint = url + "/v1/triage"
+        self._key = key
+
+    def _predict(self, text: str):
+        try:
+            response = httpx.post(
+                self._endpoint,
+                headers={"Authorization": f"Bearer {self._key}"},
+                json={"text": text},
+                timeout=60,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+            prediction = Prediction.model_validate_json(response.content)
+            if prediction.label not in LABELS:
+                raise ValueError("Unknown label")
+            return prediction.label, prediction.confidence
+        except (httpx.HTTPError, ValueError):
+            raise AgentError(
+                "Model D unavailable or invalid response. Check the Colab session, URL and API key."
+            ) from None
