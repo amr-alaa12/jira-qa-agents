@@ -471,6 +471,11 @@ class Designer:
                         )
                         verdicts[key] = verdict
                         self._classify(run, verdict, result.run_number)
+                        if verdict.needs_human:
+                            raise _Escalate(
+                                f"Model D requested human review for {failure.test_name} "
+                                f"(confidence {verdict.confidence})."
+                            )
                         triaged.append(verdict)
                     verdict = verdicts[key]
                     if verdict.category == "environment" and index not in slots:

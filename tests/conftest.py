@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 
 os.environ.update(
     {
+        "MODEL_D_PATH": "",
         "MONGODB_URI": "mongodb://localhost:27017",
         "MONGODB_DB": "jira_qa_agents_test",
         "ATLASSIAN_CLIENT_ID": "test-client-id",

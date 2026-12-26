@@ -126,6 +126,7 @@ class TriageResult(BaseModel):
     culprit_track: Track | None = None
     confidence: float | None = Field(default=None, ge=0, le=1)
     provisional: bool = False
+    needs_human: bool = False
 
     @model_validator(mode="after")
     def flag_weak_evidence(self):

@@ -21,6 +21,7 @@ from backend.repositories import ModelBConnectionRepository
 from backend.sandbox import SandboxRunner
 from backend.security import FernetTokenCipher
 from backend.settings import Settings
+from backend.triage_agent import model_d
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ def get_parts(settings: ConnectedSettings) -> Parts:
         code_generator=generator,
         # reviewer=...  Model C
         sandbox=SandboxRunner(),
-        # triage=...    Model D
+        triage=model_d(settings.model_d_path),
     )
 
 
