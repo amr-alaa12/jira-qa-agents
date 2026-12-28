@@ -5,6 +5,7 @@ import { clock, isRecent, time, trackName as label, TRACKS, words } from "./form
 import { useAction, useLoad, useRefresh } from "./hooks.js";
 import Pipeline, { stage } from "./Pipeline.jsx";
 import { CausesTable, Failures, Marks, outcome, Part } from "./Results.jsx";
+import TestTable from "./TestTable.jsx";
 import { Button, CodeBlock, Field, Fold, Interface, Loading, Notice, Problem, Rows, Table, Tabs, TrackName } from "./ui.jsx";
 
 const EXPERT_ROLES = ["human_expert", "admin"];
@@ -473,6 +474,7 @@ function Written({ run }) {
         {score(file) && `, with a score of ${score(file)}`}.{" "}
         {same(file, kept) ? "This version was chosen." : "This version was not chosen."}
       </p>
+      {track === "tests" && <TestTable content={file.content} />}
       <CodeBlock name={TRACKS[track].file} content={file.content} />
     </section>
   );

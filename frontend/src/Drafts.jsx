@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "./api.js";
 import { time, TRACKS } from "./format.js";
 import { useAction } from "./hooks.js";
+import TestTable from "./TestTable.jsx";
 import { Button, CodeBlock, Field, Interface, Notice, Problem, Tabs } from "./ui.jsx";
 
 const TRACK_NAMES = Object.fromEntries(Object.entries(TRACKS).map(([key, { label }]) => [key, label]));
@@ -88,6 +89,7 @@ export default function Drafts({ story, site, model, running, all, reload, typed
               {draft.feedback && (
                 <p className="max-w-prose whitespace-pre-line text-muted">Asked to fix: {draft.feedback}</p>
               )}
+              {track === "tests" && draft.is_valid_python && <TestTable content={draft.content} />}
               <CodeBlock
                 key={`file-${draft.id}`}
                 name={TRACKS[track].file}
