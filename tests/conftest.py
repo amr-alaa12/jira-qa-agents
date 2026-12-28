@@ -16,6 +16,8 @@ from cryptography.fernet import Fernet
 
 os.environ.update(
     {
+        "MODEL_C_URL": "",
+        "MODEL_C_API_KEY": "",
         "MODEL_D_PATH": "",
         "MODEL_D_URL": "",
         "MODEL_D_API_KEY": "",

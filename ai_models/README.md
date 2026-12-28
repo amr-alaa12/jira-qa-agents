@@ -40,3 +40,8 @@ Measured on tasks that were not in the training data:
 | Our Jira stories, tests | 12 | 2 of 12 |
 
 Always check its output, and run it only in a sandbox. Part of the training data (KodCode) is for non-commercial use only.
+
+
+# Model C
+
+The trained Phi-4-mini reviewer runs in a separate inference worker. See [Model C setup](MODEL_C.md).

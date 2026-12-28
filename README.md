@@ -97,6 +97,8 @@ Each push to `main` updates the site. Each push to another branch gets a preview
 
 **Model B:** start it on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
+**Model C:** start the GPU reviewer using [its Colab notebook and setup guide](ai_models/MODEL_C.md). Set `MODEL_C_URL` and `MODEL_C_API_KEY` in the backend environment and restart or redeploy. The existing Designer and Connections screen use the configured reviewer.
+
 To show the app without Jira, a database or models, choose **Open the demo** on the first page (or open `/?demo=1`). It starts with an empty database, and a guide explains each step from the sign-in to the approval. A run waits for **Next step**. The sample data is in `frontend/src/demoStories.js`; a reload starts the demo again.
 
 ### Finishing the backend

@@ -79,7 +79,8 @@ class Generator(Protocol):
 class Reviewer(Protocol):
     """Model C: scores one candidate against the acceptance criteria."""
 
-    def score(self, story: Story, candidate: GeneratedOutput) -> Score: ...
+    def score(self, story: Story, candidate: GeneratedOutput, *,
+              interface_skeleton: str = "") -> Score: ...
 
 
 class Sandbox(Protocol):
@@ -356,7 +357,9 @@ class Designer:
                 continue
             scored = []
             for output in outputs:
-                score = self._reviewer.score(story, output)
+                score = self._reviewer.score(
+                    story, output, interface_skeleton=interface_skeleton
+                )
                 if (score.story_key, score.track, score.model) != (
                     story.key,
                     track,

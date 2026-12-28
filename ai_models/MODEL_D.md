@@ -12,7 +12,7 @@ The server accepts bearer-authenticated GET /health and POST /v1/triage. The bac
 
 # Model D local setup
 
-The backend can run the team's four-class ModernBERT classifier locally. The API works without the optional dependencies, but verification requires all pipeline parts. The reviewer (Model C) is still unconfigured in this checkout.
+The backend can run the team's four-class ModernBERT classifier locally. The API works without the optional dependencies, but verification requires all pipeline parts. The reviewer (Model C) can be configured separately; see MODEL_C.md.
 
 1. Use Python 3.12 and the same environment as your backend. From the repository root, install the usual backend dependencies, then the optional model dependencies. For a CPU-only machine install CPU PyTorch first.
 

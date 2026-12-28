@@ -88,8 +88,8 @@ def test_competitors_get_only_their_own_review_and_previous_output(db):
             return super().generate(brief, model)
 
     class Reviewer(FakeReviewer):
-        def score(self, story, candidate):
-            score = super().score(story, candidate)
+        def score(self, story, candidate, *, interface_skeleton=""):
+            score = super().score(story, candidate, interface_skeleton=interface_skeleton)
             score.feedback = f"Fix {candidate.model} {candidate.content}"
             return score
 

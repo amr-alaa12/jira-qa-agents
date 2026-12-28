@@ -68,6 +68,10 @@ class Settings:
     jira_ac_field: str = ""
     jira_story_points_field: str = ""
 
+    # Remote Phi-4-mini Model C reviewer.
+    model_c_url: str = ""
+    model_c_api_key: str = field(default="", repr=False)
+
     # Optional local ModernBERT checkpoint, relative to the repository root.
     model_d_path: str = ""
     model_d_url: str = ""
@@ -106,6 +110,8 @@ class Settings:
             frontend_url=(env.get("FRONTEND_URL", "").strip() or _default_frontend_url()).rstrip("/"),
             jira_ac_field=env.get("JIRA_AC_FIELD", "").strip(),
             jira_story_points_field=env.get("JIRA_STORY_POINTS_FIELD", "").strip(),
+            model_c_url=env.get("MODEL_C_URL", "").strip().rstrip("/"),
+            model_c_api_key=env.get("MODEL_C_API_KEY", "").strip(),
             model_d_url=env.get("MODEL_D_URL", "").strip().rstrip("/"),
             model_d_api_key=env.get("MODEL_D_API_KEY", "").strip(),
             model_d_path=env.get("MODEL_D_PATH", "").strip(),

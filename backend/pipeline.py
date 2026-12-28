@@ -16,6 +16,7 @@ from backend.auth import SettingsDep
 from backend.db import get_database
 from backend.designer import Designer, Generator, Reviewer, Sandbox, Triage
 from backend.model_b_generator import ModelBGenerator
+from backend.model_c_reviewer import model_c
 from backend.model_gateway import ModelGateway, model_b_provider
 from backend.repositories import ModelBConnectionRepository
 from backend.sandbox import SandboxRunner
@@ -73,7 +74,7 @@ def get_parts(settings: ConnectedSettings) -> Parts:
     return Parts(
         test_generator=generator,
         code_generator=generator,
-        # reviewer=...  Model C
+        reviewer=model_c(settings.model_c_url, settings.model_c_api_key),
         sandbox=SandboxRunner(),
         triage=model_d(settings.model_d_path, settings.model_d_url, settings.model_d_api_key),
     )

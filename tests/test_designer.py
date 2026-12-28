@@ -89,7 +89,7 @@ class FakeReviewer:
     def __init__(self, low=()):
         self.low = low  # for example ["tests v1"]
 
-    def score(self, story, candidate):
+    def score(self, story, candidate, *, interface_skeleton=""):
         low = any(candidate.content.startswith(version) for version in self.low)
         return Score(
             story_key=story.key,
@@ -446,7 +446,7 @@ def test_invalid_outputs_are_refused(db, change):
 @pytest.mark.parametrize("part", ["reviewer", "sandbox", "triage"])
 def test_a_failing_part_escalates_with_the_reason(db, part):
     class Broken:
-        def fail(self, *args):
+        def fail(self, *args, **kwargs):
             raise AgentError(f"{part} is down")
 
         score = run = classify = fail
