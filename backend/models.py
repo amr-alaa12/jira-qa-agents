@@ -18,7 +18,7 @@ drafts     {_id: int, site_id, story_key, track, model, content, interface_skele
 story_runs {_id: run_id, site_id, story_key, status, active_key, version, ...}
             (see story_runs.py)
 config     {_id: "config", threshold, pass_runs, max_reruns, max_heals_default, heal_rules}
-connections {_id: "model_b", url, api_key_encrypted}
+connections {_id: "model_a" or "model_b", url, api_key_encrypted}
 counters   {_id: <collection name>, seq: int}   (auto-increment integer ids)
 """
 

@@ -66,6 +66,6 @@ The original evaluation found four of eight healthy Jira candidates scored
 higher than their faulty counterparts. Keep sandbox verification and human approval.
 A review score is not a guarantee of correctness.
 
-Model A is not yet connected in the provided repository snapshot: Model C can
-review whichever candidate(s) the Designer actually generates. Model B, Model D,
+Model C reviews whichever candidate(s) the Designer actually generates, so one of
+Models A and B is enough. Models A, B and D,
 MongoDB, Jira and a working sandbox still need their normal configuration.

@@ -11,11 +11,11 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from ai_models.prompts import SYSTEM_GEN
-from ai_models.server import app as server_app
+from ai_models.server import model_b as server_app
 from backend.api.stories import get_story_fetcher
 from backend.designer import AgentError
 from backend.main import app
-from backend.model_b_generator import ModelBGenerator, build_prompt
+from backend.model_generator import ModelGenerator, build_prompt
 from backend.model_gateway import ModelGateway, OpenAICompatibleProvider
 from backend.schemas import Brief, ModelRequest, Story
 from backend.settings import get_settings
@@ -114,9 +114,9 @@ def test_a_previous_file_with_feedback_is_fixed():
     assert prompt.endswith("CURRENT solution.py\nold code\n\nFEEDBACK\nlatest")
 
 
-def test_the_generator_runs_only_model_b():
+def test_a_model_that_is_not_connected_only_loses_its_own_file():
     with pytest.raises(AgentError):
-        ModelBGenerator(ModelGateway()).generate(brief(), "A")
+        ModelGenerator(ModelGateway()).generate(brief(), "A")
 
 
 # -- server ---------------------------------------------------------------- #

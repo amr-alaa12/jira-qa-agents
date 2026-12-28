@@ -156,7 +156,7 @@ __marimo__/
 # Generated trained model
 /prototype/model/model.pkl
 
-# Model B weights (from the team's Drive; too large for GitHub)
+# Model weights (from the team's Drive; too large for GitHub)
 /ai_models/models/
 
 # Generated PDF documentation & deliverables

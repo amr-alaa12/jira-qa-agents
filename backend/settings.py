@@ -77,10 +77,12 @@ class Settings:
     model_d_url: str = ""
     model_d_api_key: str = field(default="", repr=False)
 
-    # The Model B server (ai_models/server.py). An address saved in the app's
-    # Settings comes first (see pipeline.py).
+    # The servers of Models A and B (ai_models/server.py). An address saved in
+    # the app's Settings comes first (see pipeline.py).
+    model_a_url: str = ""
+    model_a_api_key: str = field(default="", repr=False)
     model_b_url: str = ""
-    model_b_api_key: str = ""
+    model_b_api_key: str = field(default="", repr=False)
 
     # Report every outcome as a comment in Jira. Needs write:jira-work in the
     # Atlassian developer console first: sign-in fails without it.
@@ -115,6 +117,8 @@ class Settings:
             model_d_url=env.get("MODEL_D_URL", "").strip().rstrip("/"),
             model_d_api_key=env.get("MODEL_D_API_KEY", "").strip(),
             model_d_path=env.get("MODEL_D_PATH", "").strip(),
+            model_a_url=env.get("MODEL_A_URL", "").strip().rstrip("/"),
+            model_a_api_key=env.get("MODEL_A_API_KEY", "").strip(),
             model_b_url=env.get("MODEL_B_URL", "").strip().rstrip("/"),
             model_b_api_key=env.get("MODEL_B_API_KEY", "").strip(),
             jira_comments=jira_comments,

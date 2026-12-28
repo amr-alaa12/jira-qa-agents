@@ -2,7 +2,7 @@
 export const PARTS = {
   model_a: {
     name: "Model A",
-    job: "Model A writes its own version of the code and of the tests. A run compares it with the version of Model B.",
+    job: "Model A, which the team trained, writes its own version of the code and of the tests. A run compares it with the version of Model B.",
   },
   model_b: {
     name: "Model B",
@@ -64,6 +64,6 @@ export function features({ paths, components }) {
 
 /** What the backend had when these screens were made; used when it does not describe itself. */
 export const KNOWN = {
-  use: { model_a: false, model_b: true, reviewer: false, sandbox: false, triage: false },
-  connect: { model_a: false, model_b: true, reviewer: false, triage: false },
+  use: { model_a: true, model_b: true, reviewer: false, sandbox: false, triage: false },
+  connect: { model_a: true, model_b: true, reviewer: false, triage: false },
 };

@@ -108,6 +108,7 @@ class DraftRequest(BaseModel):
     )
     fix_draft_id: int | None = None
     feedback: str = Field(default="", max_length=10_000)
+    model: ModelName = Field(default="B", description="The model that writes it.")
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

@@ -119,7 +119,7 @@ function Connect({ part, connections, reload, done }) {
         <div className={`space-y-4 ${done ? "" : "opacity-60"}`}>
           <Field
             label="Address"
-            hint={part === "model_b" ? "MODEL_B_URL from the Colab notebook. It changes every time." : `Where the server of ${name} runs.`}
+            hint={part.startsWith("model_") ? `${part.toUpperCase()}_URL from the Colab notebook.` : `Where the server of ${name} runs.`}
           >
             {(props) => (
               <input
@@ -134,7 +134,7 @@ function Connect({ part, connections, reload, done }) {
           </Field>
           <Field
             label="Key"
-            hint={part === "model_b" ? "MODEL_B_API_KEY from the notebook. It is stored encrypted." : `The key that the server of ${name} asks for.`}
+            hint={part.startsWith("model_") ? `${part.toUpperCase()}_API_KEY from the notebook. It is stored encrypted.` : `The key that the server of ${name} asks for.`}
           >
             {(props) => (
               <input

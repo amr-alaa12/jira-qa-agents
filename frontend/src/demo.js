@@ -35,7 +35,7 @@ let connections = {
   ...Object.fromEntries(
     ["model_a", "model_b", "reviewer", "triage"].flatMap((part) => [[`${part}_ready`, true], [`${part}_saved`, true]]),
   ),
-  parts: ["Test generator (Model B)", "Code generator (Model B)", "Reviewer (Model C)", "Sandbox", "Triage (Model D)"].map(
+  parts: ["Test generator (Models A and B)", "Code generator (Models A and B)", "Reviewer (Model C)", "Sandbox", "Triage (Model D)"].map(
     (name) => ({ name, connected: true }),
   ),
 };

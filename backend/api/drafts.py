@@ -1,4 +1,4 @@
-"""Drafts API: Model B writes or fixes the code and tests of a story.
+"""Drafts API: Model A or B writes or fixes the code and tests of a story.
 
 Drafts are saved in MongoDB. They are not run or reviewed: that is the job of
 the Designer once the Sandbox, Reviewer and Triage are connected.
@@ -23,9 +23,10 @@ from backend.designer import (
     require_criteria,
 )
 from backend.domain import Draft, DraftRequest, Feedback
-from backend.pipeline import ConnectedSettings, model_b_generator
+from backend.pipeline import ConnectedSettings, connected_models, model_generator
 from backend.repositories import DraftRepository
-from backend.settings import ConfigurationError
+from backend.schemas import ModelName
+from backend.settings import ConfigurationError, Settings
 
 router = APIRouter(prefix="/stories/{key}/drafts", tags=["drafts"])
 
@@ -41,12 +42,12 @@ class DraftAnswer(Draft):
         return True
 
 
-def get_generator(settings: ConnectedSettings) -> Generator:
-    generator = model_b_generator(settings)
-    if generator is None:
+def get_generator(settings: Settings, model: ModelName) -> Generator:
+    generator = model_generator(settings)
+    if generator is None or model not in connected_models(settings):
         raise ConfigurationError(
-            "Model B is not connected. An administrator can connect it in Settings "
-            "(or set MODEL_B_URL)."
+            f"Model {model} is not connected. An administrator can connect it in Settings "
+            f"(or set MODEL_{model}_URL)."
         )
     return generator
 
@@ -74,7 +75,7 @@ def list_drafts(
     "",
     response_model=DraftAnswer,
     status_code=status.HTTP_201_CREATED,
-    summary="Write or fix the code or tests with Model B",
+    summary="Write or fix the code or tests with Model A or B",
 )
 def create_draft(
     key: str,
@@ -82,7 +83,7 @@ def create_draft(
     user: CurrentUser,
     stories: StoryRepoDep,
     drafts: DraftRepoDep,
-    generator: Annotated[Generator, Depends(get_generator)],
+    settings: ConnectedSettings,
     site_id: SiteQuery = None,
 ) -> Draft:
     story, site = my_story(key, user, stories, site_id)
@@ -91,6 +92,7 @@ def create_draft(
     except MissingCriteriaError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
 
+    generator = get_generator(settings, body.model)
     previous = ""
     feedback = body.feedback.strip()
     if body.fix_draft_id is not None:
@@ -112,9 +114,11 @@ def create_draft(
         story, body.track, history, body.interface_skeleton, previous_output=previous
     )
     try:
-        output = generator.generate(brief, "B")
+        output = generator.generate(brief, body.model)
     except AgentError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Model B failed: {exc}") from None
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"Model {body.model} failed: {exc}"
+        ) from None
     return drafts.add(
         Draft(
             site_id=site,

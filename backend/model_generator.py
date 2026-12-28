@@ -1,8 +1,9 @@
-"""Writes the tests or the code of a story with our trained Model B.
+"""Writes the tests or the code of a story with our trained Models A and B.
 
-Implements the Designer's ``Generator`` for both tracks, for Model B only. The
-prompts come from ``ai_models/prompts.py``: the model only works well with the
-text it was trained on, so do not reword it here.
+Implements the Designer's ``Generator`` for both tracks. The prompts come from
+``ai_models/prompts.py``: the models only work well with the text they were
+trained on, so do not reword it here. A model that is not registered in the
+gateway raises ``AgentError``, so a run continues with the other one.
 """
 
 from __future__ import annotations
@@ -19,13 +20,11 @@ _PROMPT_TRACK = {"tests": "TEST", "code": "CODE"}
 _NUMBERED = re.compile(r"^AC\s*\d+\s*[:.)-]", re.I)
 
 
-class ModelBGenerator:
+class ModelGenerator:
     def __init__(self, gateway: ModelGateway) -> None:
         self._gateway = gateway
 
     def generate(self, brief: Brief, model: ModelName) -> GeneratedOutput:
-        if model != "B":
-            raise AgentError("this generator only runs Model B.")
         request = ModelRequest(
             model_name=model, prompt=build_prompt(brief), max_tokens=MAX_TOKENS
         )

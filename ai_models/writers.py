@@ -1,4 +1,4 @@
-"""Loads and runs Model B: IBM Granite 4.2 3B with our trained LoRA layers."""
+"""Loads and runs Models A and B: an original model with our trained LoRA layers."""
 
 from __future__ import annotations
 
@@ -11,9 +11,25 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-BASE_MODEL = "ibm-granite/granite-4.2-3b"
-DEFAULT_DIR = Path(__file__).resolve().parent / "models" / "model_b"
-GPU_GB_NEEDED = 4
+MODELS_DIR = Path(__file__).resolve().parent / "models"
+
+
+@dataclass(frozen=True)
+class Writer:
+    id: str  # model_a: also its folder, and the start of its environment variables
+    base: str  # the original model that was trained further
+    gpu_gb: int
+
+    @property
+    def name(self) -> str:
+        return f"Model {self.id[-1].upper()}"
+
+    def env(self, setting: str) -> str:
+        return f"{self.id.upper()}_{setting}"
+
+
+MODEL_A = Writer("model_a", "Qwen/Qwen2.5-Coder-7B-Instruct", gpu_gb=7)
+MODEL_B = Writer("model_b", "ibm-granite/granite-4.2-3b", gpu_gb=4)
 
 
 @dataclass(frozen=True)
@@ -24,29 +40,33 @@ class Answer:
     finished: bool  # False: cut off at the token limit
 
 
-def check_files(folder: Path) -> None:
+def check_files(writer: Writer, folder: Path) -> None:
     config = folder / "adapter_config.json"
     if not config.is_file() or not (folder / "adapter_model.safetensors").is_file():
         raise FileNotFoundError(
-            f"{folder} does not hold Model B. Copy models/model_b from the team's Drive there."
+            f"{folder} does not hold {writer.name}. Copy models/{writer.id} from the team's "
+            "Drive there."
         )
     base = json.loads(config.read_text(encoding="utf-8"))["base_model_name_or_path"]
-    if base != BASE_MODEL:
-        raise ValueError(f"{folder} holds a model built on {base}, not Model B.")
+    if base != writer.base:
+        raise ValueError(f"{folder} holds a model built on {base}, not {writer.name}.")
 
 
-class ModelB:
-    def __init__(self, folder: Path | None = None, allow_cpu: bool = False) -> None:
-        folder = folder or Path(os.getenv("MODEL_B_DIR") or DEFAULT_DIR)
-        check_files(folder)
+class TrainedModel:
+    def __init__(
+        self, writer: Writer, folder: Path | None = None, allow_cpu: bool = False
+    ) -> None:
+        folder = folder or Path(os.getenv(writer.env("DIR")) or MODELS_DIR / writer.id)
+        check_files(writer, folder)
         gpu = (
             torch.cuda.is_available()
-            and torch.cuda.get_device_properties(0).total_memory / 1e9 >= GPU_GB_NEEDED
+            and torch.cuda.get_device_properties(0).total_memory / 1e9 >= writer.gpu_gb
         )
         if not gpu and not allow_cpu:
             raise MemoryError(
-                f"Model B needs an NVIDIA card with about {GPU_GB_NEEDED} GB. Use Colab, or set "
-                "MODEL_B_ALLOW_CPU=1 (very slow, 8 GB or more of free memory)."
+                f"{writer.name} needs an NVIDIA card with about {writer.gpu_gb} GB. Use Colab, or "
+                f"set {writer.env('ALLOW_CPU')}=1 (very slow, {2 * writer.gpu_gb} GB or more of "
+                "free memory)."
             )
         if gpu:  # 4-bit, as in training
             options = {
@@ -63,7 +83,7 @@ class ModelB:
             options = {"dtype": torch.bfloat16}
         self._tokenizer = AutoTokenizer.from_pretrained(folder)
         base = AutoModelForCausalLM.from_pretrained(
-            BASE_MODEL, attn_implementation="sdpa", **options
+            writer.base, attn_implementation="sdpa", **options
         )
         self._model = PeftModel.from_pretrained(base, folder).eval()
 

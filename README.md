@@ -29,8 +29,8 @@ The system takes a Jira user story with acceptance criteria and generates the co
 | Folder | Contents |
 | :--- | :--- |
 | `backend/` | The API, the database code and the Designer (see below) |
-| `frontend/` | The React app (Vite, Tailwind CSS). It reaches Jira, the database and Model B only through the backend |
-| `ai_models/` | Model B: its prompts and its server ([how to run it](ai_models/README.md)) |
+| `frontend/` | The React app (Vite, Tailwind CSS). It reaches Jira, the database and the models only through the backend |
+| `ai_models/` | The trained models: their prompts and servers ([how to run it](ai_models/README.md)) |
 | `datasets/` | `scenarios/`: the 18 test scenarios used to check the pipeline |
 | `tests/` | Tests of the backend and the Designer |
 | `prototype/` | The first prototype: requirement classifier, test case generator, dataset and command-line Jira connector |
@@ -48,7 +48,7 @@ Main files in `backend/`:
 | `artifacts.py`, `evidence_report.py` | Save the tests, code, logs and reports in MongoDB and under `storage/artifacts/` |
 | `story_runs.py` | Saves the status and heals of each run |
 | `jira_connector.py` | Reads stories from the signed-in user's Jira |
-| `model_gateway.py`, `model_b_generator.py` | Call the models; write code and tests with Model B |
+| `model_gateway.py`, `model_generator.py` | Call the models; write code and tests with Models A and B |
 | `main.py`, `api/`, `auth.py` | FastAPI application, endpoints and Jira sign-in |
 | `db.py`, `models.py`, `repositories.py` | MongoDB access |
 
@@ -63,7 +63,7 @@ To report outcomes in Jira, add the `write:jira-work` permission in the Atlassia
 ```
 browser -> frontend (React) -> backend (FastAPI) -> MongoDB
                                         |-> Jira
-                                        |-> Model B server (GPU)
+                                        |-> Model A and Model B servers (GPU)
 ```
 
 ## Getting Started
@@ -79,7 +79,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [Model B server](ai_models/README.md).
+Open http://localhost:5173 (not 127.0.0.1: the front end and the backend share the sign-in cookie, so both must use the same host name). To write drafts, also start the [server of Model A or B](ai_models/README.md).
 
 ### On Vercel
 
@@ -95,7 +95,7 @@ To put a new feature on the site:
 
 Each push to `main` updates the site. Each push to another branch gets a preview address, which shows the screens but has no database or sign-in. `tests/test_vercel.py` fails if a file that the backend needs would be left out.
 
-**Model B:** start it on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
+**Models A and B:** start each on [Colab](ai_models/README.md), then an administrator pastes its address and key under **Settings > Connections**. No redeploy is needed. `FRONTEND_URL` is not needed there; if it is set, it must be the site's own address.
 
 **Model C:** start the GPU reviewer using [its Colab notebook and setup guide](ai_models/MODEL_C.md). Set `MODEL_C_URL` and `MODEL_C_API_KEY` in the backend environment and restart or redeploy. The existing Designer and Connections screen use the configured reviewer.
 
@@ -111,17 +111,16 @@ The front end already has a screen for every step of the pipeline. When the Revi
 - **Errors:** raise `HTTPException` with a sentence in `detail`. The page shows that sentence as it is.
 - **Models:** the names under **Settings > Models** are saved in `Config.models`. A part must read its name from there before a change has an effect.
 
-**Models**, on each story, lets a person use one part at a time: write a file with Model A or Model B, score it, test it, find the cause of a failure. Only Model B has an API for this now. The front end reads `/openapi.json`, shows "The backend for this is not done yet" for every path that is missing, and turns the screen on when the path exists. These paths are a proposal; a different one has to be changed in `frontend/src/api.js` and `frontend/src/parts.js`.
+**Models**, on each story, lets a person use one part at a time: write a file with Model A or Model B, score it, test it, find the cause of a failure. Models A and B have an API for this now. The front end reads `/openapi.json`, shows "The backend for this is not done yet" for every path that is missing, and turns the screen on when the path exists. These paths are a proposal; a different one has to be changed in `frontend/src/api.js` and `frontend/src/parts.js`.
 
 | Screen | Request | Body | Answer |
 | --- | --- | --- | --- |
-| Model A | `POST /stories/{key}/drafts` | `DraftRequest` with a new field `model` (`"A"` or `"B"`, default `"B"`) | `DraftAnswer` |
 | Reviewer | `POST /stories/{key}/score` | `draft_id` | `Score` |
 | Sandbox | `POST /stories/{key}/test-runs` | `code_draft_id`, `tests_draft_id` | list of `RunResult` |
 | Triage | `POST /stories/{key}/triage` | `code_draft_id`, `tests_draft_id`, `run_results` | list of `TriageResult` |
-| Settings, connect a model | `PUT` and `DELETE /connections/model-a`, `/connections/reviewer`, `/connections/triage` | `url`, `api_key`, as for Model B | none |
+| Settings, connect a model | `PUT` and `DELETE /connections/reviewer`, `/connections/triage` | `url`, `api_key`, as for Models A and B | none |
 
-The story paths take `?site_id=` like the others. `GET /connections` can also return `model_a_ready` and `model_a_saved` (the same for `reviewer` and `triage`), as it does for Model B. A run does not need any of these paths.
+The story paths take `?site_id=` like the others. `GET /connections` can also return `reviewer_ready` and `reviewer_saved` (the same for `triage`), as it does for Models A and B. A run does not need any of these paths.
 
 The front end expects the backend at `http://localhost:8000`. To use another address, set `BACKEND_URL` before `npm run dev`.
 

@@ -286,14 +286,16 @@ class ModelGateway:
         ) from last_exc
 
 
-def model_b_provider(server_url: str, api_key: str = "") -> OpenAICompatibleProvider:
-    """Our trained Model B, served by ``ai_models/server.py``."""
+def trained_model_provider(
+    model_name: str, server_url: str, api_key: str = ""
+) -> OpenAICompatibleProvider:
+    """Our trained Model "A" or "B", served by ``ai_models/server.py``."""
     from ai_models.prompts import SYSTEM_GEN
 
     return OpenAICompatibleProvider(
-        model_id="model_b",
+        model_id=f"model_{model_name.lower()}",
         base_url=f"{server_url.rstrip('/')}/v1",
-        api_key_env="MODEL_B_API_KEY",
+        api_key_env=f"MODEL_{model_name}_API_KEY",
         api_key=api_key,
         system_prompt=SYSTEM_GEN,
         timeout_seconds=280,  # below Vercel's 300 s limit for one request
@@ -309,8 +311,8 @@ def build_default_gateway(use_mocks: bool = True) -> ModelGateway:
         gw.register("C", MockProvider('{"score": 0.9, "feedback": "Looks good"}', name="mock-C"))
         gw.register("D", MockProvider('{"category": "code_bug", "reason": "Assertion failed"}', name="mock-D"))
     else:
-        gw.register("A", GeminiProvider("gemini-2.0-flash"))
-        gw.register("B", model_b_provider(os.getenv("MODEL_B_URL", "")))
+        gw.register("A", trained_model_provider("A", os.getenv("MODEL_A_URL", "")))
+        gw.register("B", trained_model_provider("B", os.getenv("MODEL_B_URL", "")))
         gw.register("C", GeminiProvider("gemini-2.0-flash"))
         gw.register(
             "D",

@@ -26,7 +26,7 @@ from backend.models import (
     USERS,
     utcnow,
 )
-from backend.schemas import Config, RunResult, Story
+from backend.schemas import Config, ModelName, RunResult, Story
 from backend.security import TokenCipher
 
 DEFAULT_CONFIG = Config(threshold=0.8, pass_runs=3, max_reruns=3, max_heals_default=3)
@@ -436,22 +436,22 @@ class ConfigRepository(_Repository):
         return Config.model_validate(doc)
 
 
-class ModelBConnectionRepository(_Repository):
-    """Where Model B runs, if an administrator saved it. The key is encrypted."""
+class ModelConnectionRepository(_Repository):
+    """Where Model A or B runs, if an administrator saved it. The key is encrypted."""
 
     collection_name = CONNECTIONS
-    _DOC_ID = "model_b"
 
-    def __init__(self, db: Database, cipher: TokenCipher) -> None:
+    def __init__(self, db: Database, cipher: TokenCipher, model: ModelName) -> None:
         super().__init__(db)
         self._cipher = cipher
+        self._doc_id = f"model_{model.lower()}"
 
     def exists(self) -> bool:
-        return self._collection.count_documents({"_id": self._DOC_ID}, limit=1) > 0
+        return self._collection.count_documents({"_id": self._doc_id}, limit=1) > 0
 
     def get(self) -> tuple[str, str] | None:
         """The address and the key. None if the key was encrypted with an older secret."""
-        doc = self._collection.find_one({"_id": self._DOC_ID})
+        doc = self._collection.find_one({"_id": self._doc_id})
         if doc is None:
             return None
         try:
@@ -461,7 +461,7 @@ class ModelBConnectionRepository(_Repository):
 
     def save(self, url: str, api_key: str) -> None:
         doc = {"url": url, "api_key_encrypted": self._cipher.encrypt(api_key)}
-        self._collection.replace_one({"_id": self._DOC_ID}, doc, upsert=True)
+        self._collection.replace_one({"_id": self._doc_id}, doc, upsert=True)
 
     def delete(self) -> None:
-        self._collection.delete_one({"_id": self._DOC_ID})
+        self._collection.delete_one({"_id": self._doc_id})
